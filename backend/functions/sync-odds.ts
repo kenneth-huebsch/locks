@@ -313,6 +313,7 @@ async function upsertGame(
   season: number,
   week: number,
   game: Game,
+  nowIso: string,
 ): Promise<boolean> {
   try {
     await dynamoClient.send(
@@ -323,12 +324,16 @@ async function upsertGame(
           SK: gameSortKey(game.id),
           ...game,
         },
+        // Compare the stored kickoff. Once it has passed, keep the cached
+        // line; a later sync must not replace it with a live number. Final
+        // games stay frozen even if the stored kickoff is still ahead.
         ConditionExpression:
-          'attribute_not_exists(#status) OR #status <> :final',
+          'attribute_not_exists(PK) OR (commenceTime > :now AND (attribute_not_exists(#status) OR #status <> :final))',
         ExpressionAttributeNames: {
           '#status': 'status',
         },
         ExpressionAttributeValues: {
+          ':now': nowIso,
           ':final': 'final',
         },
       }),
@@ -466,6 +471,7 @@ export function createSyncOddsHandler(
           season,
           week,
           game,
+          oddsUpdatedAt,
         );
         if (written) {
           gamesWritten += 1;

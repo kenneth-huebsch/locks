@@ -403,6 +403,50 @@ describe('sync-odds handler', () => {
     expect(gameIds).toEqual(['event-1']);
   });
 
+  it('keeps the cached line once kickoff has passed', async () => {
+    const send = vi.fn().mockImplementation((command) => {
+      if (command instanceof GetCommand) {
+        return Promise.resolve({ Item: { season: 2026, week: 1 } });
+      }
+      if (command instanceof QueryCommand) {
+        return Promise.resolve({ Items: [] });
+      }
+      if (
+        command instanceof PutCommand &&
+        String(command.input.Item?.SK).startsWith('GAME#')
+      ) {
+        const error = new Error('game already started');
+        error.name = 'ConditionalCheckFailedException';
+        return Promise.reject(error);
+      }
+      return Promise.resolve({});
+    });
+    const { handler, restore } = createHandler({ send });
+
+    const result = await handler();
+    restore();
+
+    expect(result).toMatchObject({
+      status: 'success',
+      gamesWritten: 0,
+      seasonWeek: '2026#W01',
+    });
+    const gamePut = send.mock.calls
+      .map(([command]) => command)
+      .find(
+        (command) =>
+          command instanceof PutCommand &&
+          String(command.input.Item?.SK).startsWith('GAME#'),
+      );
+    expect(gamePut?.input.ConditionExpression).toBe(
+      'attribute_not_exists(PK) OR (commenceTime > :now AND (attribute_not_exists(#status) OR #status <> :final))',
+    );
+    expect(gamePut?.input.ExpressionAttributeValues).toMatchObject({
+      ':now': oddsUpdatedAt,
+      ':final': 'final',
+    });
+  });
+
   it('throws when the odds client fails so Scheduler can retry', async () => {
     const { handler, restore, send } = createHandler({
       oddsClient: {
