@@ -21,6 +21,27 @@ function survivorLabel(
   return null;
 }
 
+interface SideContest {
+  label: string;
+  amount: number;
+  winners: readonly string[];
+}
+
+const SIDE_CONTESTS: readonly SideContest[] = [
+  { label: 'Locks', amount: 250, winners: [] },
+  { label: 'Survivor', amount: 75, winners: ['Kenny'] },
+  { label: 'Playoff Confidence Picks', amount: 75, winners: [] },
+  { label: 'Thanksgiving DraftKings', amount: 20, winners: ['Kenny'] },
+];
+
+function formatContestPurse(contest: SideContest): string {
+  const amount = `$${contest.amount}`;
+  if (contest.winners.length === 0) {
+    return amount;
+  }
+  return `${amount} (${contest.winners.join(', ')})`;
+}
+
 export function OverallRecord({ standings }: OverallRecordProps) {
   const standingsByPlayer = new Map(
     standings.players.map((player) => [player.playerId, player]),
@@ -85,15 +106,12 @@ export function OverallRecord({ standings }: OverallRecordProps) {
       </ul>
 
       <div className="mt-6 text-left text-sm text-slate-700">
-        <p>
-          <span className="font-bold">Locks:</span> $250
-        </p>
-        <p>
-          <span className="font-bold">Survivor:</span> $75
-        </p>
-        <p>
-          <span className="font-bold">Playoff Confidence Picks:</span> $75
-        </p>
+        {SIDE_CONTESTS.map((contest) => (
+          <p key={contest.label}>
+            <span className="font-bold">{contest.label}:</span>{' '}
+            {formatContestPurse(contest)}
+          </p>
+        ))}
       </div>
     </section>
   );

@@ -56,10 +56,17 @@ describe('OverallRecord', () => {
     expect(screen.getByLabelText(/eric survivor status/i)).toHaveTextContent(
       '☠️ Dead',
     );
-    expect(screen.getByText('Locks:')).toBeInTheDocument();
-    expect(screen.getByText('Survivor:')).toBeInTheDocument();
-    expect(screen.getByText('Playoff Confidence Picks:')).toBeInTheDocument();
-    expect(screen.getByText(/\$250/)).toBeInTheDocument();
-    expect(screen.getAllByText(/\$75/)).toHaveLength(2);
+    expect(screen.getByText('Locks:').closest('p')).toHaveTextContent(
+      'Locks: $250',
+    );
+    expect(screen.getByText('Survivor:').closest('p')).toHaveTextContent(
+      'Survivor: $75 (Kenny)',
+    );
+    expect(
+      screen.getByText('Playoff Confidence Picks:').closest('p'),
+    ).toHaveTextContent('Playoff Confidence Picks: $75');
+    expect(
+      screen.getByText('Thanksgiving DraftKings:').closest('p'),
+    ).toHaveTextContent('Thanksgiving DraftKings: $20 (Kenny)');
   });
 });
