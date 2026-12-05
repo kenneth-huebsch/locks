@@ -1,30 +1,62 @@
+# Triggered from a same-repo pull request. workflow_dispatch is not used:
+# GitHub only shows that button for workflow files that already exist on the
+# default branch, and merging this file to main would ship the app.
 name: Preview
 
 on:
-  workflow_dispatch:
-    inputs:
-      action:
-        description: Deploy or destroy the isolated preview stack
-        required: true
-        type: choice
-        options:
-          - deploy
-          - destroy
-      emails:
-        description: Comma-separated emails to invite. Required for deploy. Cognito emails each person a temporary password.
-        required: false
-        type: string
+  pull_request:
+    types: [labeled, synchronize]
 
 permissions:
-  id-token: write
   contents: read
 
 jobs:
   preview:
+    if: |
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.fork == false &&
+      contains(github.event.pull_request.labels.*.name, 'preview')
     runs-on: ubuntu-latest
     environment: preview
+    permissions:
+      id-token: write
+      contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Refuse forks
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" != "pull_request" ]; then
+            echo "Preview only runs from a same-repo pull request." >&2
+            exit 1
+          fi
+          if [ "${HEAD_REPO}" != "${GITHUB_REPOSITORY}" ]; then
+            echo "Refusing to deploy from ${HEAD_REPO}." >&2
+            exit 1
+          fi
+      - name: Read preview.config.json
+        id: config
+        run: |
+          set -euo pipefail
+          action="$(jq -er '.action' preview.config.json)"
+          case "${action}" in
+            deploy|destroy) ;;
+            *)
+              echo "preview.config.json action must be deploy or destroy" >&2
+              exit 1
+              ;;
+          esac
+          emails="$(jq -er '.emails | join(",")' preview.config.json)"
+          if [ "${action}" = "deploy" ] && [ -z "${emails}" ]; then
+            echo "Add at least one email to preview.config.json, push, then add the preview label." >&2
+            exit 1
+          fi
+          echo "action=${action}" >> "${GITHUB_OUTPUT}"
+          echo "emails=${emails}" >> "${GITHUB_OUTPUT}"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
@@ -42,24 +74,20 @@ jobs:
           test "$account" = "580956784928"
       - run: npm ci
       - name: Deploy preview stack
-        if: inputs.action == 'deploy'
+        if: steps.config.outputs.action == 'deploy'
         env:
-          CDK_DEFAULT_ACCOUNT: '580956784928'
+          CDK_DEFAULT_ACCOUNT: "580956784928"
           CDK_DEFAULT_REGION: us-east-1
         run: npx cdk --app "npx tsx infrastructure/bin/locks.ts" deploy LocksPreviewStack --require-approval never
       - name: Publish preview site
-        if: inputs.action == 'deploy'
+        if: steps.config.outputs.action == 'deploy'
         run: npx tsx scripts/deploy-preview.ts
       - name: Seed 2025 playoffs and invite users
-        if: inputs.action == 'deploy'
+        if: steps.config.outputs.action == 'deploy'
         env:
-          PREVIEW_EMAILS: ${{ inputs.emails }}
+          PREVIEW_EMAILS: ${{ steps.config.outputs.emails }}
         run: |
           set -euo pipefail
-          if [ -z "${PREVIEW_EMAILS}" ]; then
-            echo "emails input is required for deploy" >&2
-            exit 1
-          fi
           node --input-type=module -e "
             import { CloudFormationClient, DescribeStacksCommand } from '@aws-sdk/client-cloudformation';
             const stacks = await new CloudFormationClient({ region: 'us-east-1' }).send(new DescribeStacksCommand({ StackName: 'LocksPreviewStack' }));
@@ -78,8 +106,8 @@ jobs:
           set +a
           npx tsx scripts/seed-preview.ts
       - name: Destroy preview stack
-        if: inputs.action == 'destroy'
+        if: steps.config.outputs.action == 'destroy'
         env:
-          CDK_DEFAULT_ACCOUNT: '580956784928'
+          CDK_DEFAULT_ACCOUNT: "580956784928"
           CDK_DEFAULT_REGION: us-east-1
         run: npx cdk --app "npx tsx infrastructure/bin/locks.ts" destroy LocksPreviewStack --force

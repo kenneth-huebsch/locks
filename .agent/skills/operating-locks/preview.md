@@ -23,20 +23,27 @@ OIDC subject is `environment:preview`, not a branch name.
 
 ## Deploy
 
-Actions → **Preview** → Run workflow, on the branch you want to test.
+GitHub only shows **Run workflow** for files that already exist on `main`.
+This workflow is started from the pull request instead.
 
-| Input | Deploy | Destroy |
-|---|---|---|
-| `action` | `deploy` | `destroy` |
-| `emails` | Comma-separated addresses to invite | Leave empty |
+1. On the PR branch, edit `preview.config.json`. Set `"action"` to `deploy`
+   and put the invite addresses in `"emails"`. The committed file ships with
+   an empty list. Push that commit to the PR branch.
+2. On the pull request, add the label `preview`.
 
-Cognito emails each address a temporary password. The workflow does not print
-passwords. The first address becomes the seeded regular-season winner (fake
-Week 18 picks). Everyone else is seeded with losses. Playoff games are the
-real 2025 ESPN matchups, stored as not-yet-final so grading can fill scores.
+The workflow checks out that PR’s head commit. Cognito emails each address a
+temporary password. The log does not print passwords. The first address
+becomes the seeded regular-season winner (fake Week 18 picks). Everyone else
+is seeded with losses. Playoff games are the real 2025 ESPN matchups, stored
+as not-yet-final so grading can fill scores.
 
+A later push to the same PR runs the workflow again while the label stays on.
 The job prints the CloudFront URL when publish finishes. Log in there. There
 is no custom domain.
+
+Fork pull requests never run this job. The job also refuses a head repository
+that is not `kenneth-huebsch/locks`. The AWS role only trusts the GitHub
+environment `preview`, which fork workflows cannot enter.
 
 ## Clock and grading
 
@@ -61,5 +68,6 @@ hidden until the clock is at or after that game's kickoff.
 
 ## Destroy
 
-Run the same workflow with `action` = `destroy`. That deletes
-`LocksPreviewStack` only. Production stacks are not in the workflow.
+Set `"action"` to `destroy` in `preview.config.json` and push to the PR.
+Leave the `preview` label on. That deletes `LocksPreviewStack` only.
+Production stacks are not in the workflow.
