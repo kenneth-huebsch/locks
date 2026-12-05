@@ -1,0 +1,157 @@
+import { applyMissedBurns, playoffStandings, PLAYOFF_ROUNDS } from '../../shared/playoffs.js';
+import { LEAGUE_ROSTER } from '../../shared/roster.js';
+import {
+  type ApiErrorResponse,
+  ErrorCodes,
+  type PlayoffGame,
+  type PlayoffResponse,
+} from '../../shared/types.js';
+import {
+  loadPlayoffPool,
+  resolvePlayoffSeason,
+  type PlayoffDocumentClient,
+} from '../lib/playoff-store.js';
+
+export interface ApiGatewayJwtEvent {
+  requestContext: {
+    authorizer?: {
+      jwt?: {
+        claims: Record<string, string>;
+      };
+    };
+  };
+}
+
+interface LambdaResponse {
+  statusCode: number;
+  headers: Record<string, string>;
+  body: string;
+}
+
+export interface Clock {
+  now(): Date;
+}
+
+interface PlayoffsDependencies {
+  dynamoClient: PlayoffDocumentClient;
+  tableName: string;
+  clock: Clock;
+  playerIds?: readonly string[];
+  logger?: Pick<Console, 'error'>;
+}
+
+const JSON_HEADERS = { 'content-type': 'application/json' };
+
+function getPlayerSub(event: ApiGatewayJwtEvent): string | null {
+  const sub = event.requestContext.authorizer?.jwt?.claims.sub;
+  return typeof sub === 'string' && sub.length > 0 ? sub : null;
+}
+
+function sortGames(games: readonly PlayoffGame[]): PlayoffGame[] {
+  return [...games].sort((left, right) => {
+    const byRound =
+      PLAYOFF_ROUNDS.indexOf(left.round) - PLAYOFF_ROUNDS.indexOf(right.round);
+    if (byRound !== 0) {
+      return byRound;
+    }
+    return Date.parse(left.commenceTime) - Date.parse(right.commenceTime);
+  });
+}
+
+export function createPlayoffsHandler(
+  dependencies: PlayoffsDependencies,
+): (event: ApiGatewayJwtEvent) => Promise<LambdaResponse> {
+  const logger = dependencies.logger ?? console;
+  const playerIds =
+    dependencies.playerIds ?? LEAGUE_ROSTER.map((player) => player.sub);
+
+  return async (event) => {
+    if (!getPlayerSub(event)) {
+      const response: ApiErrorResponse = {
+        error: {
+          code: ErrorCodes.INTERNAL_ERROR,
+          message: 'Authenticated player identity is missing',
+        },
+      };
+      return {
+        statusCode: 500,
+        headers: JSON_HEADERS,
+        body: JSON.stringify(response),
+      };
+    }
+
+    try {
+      const season = await resolvePlayoffSeason(
+        dependencies.dynamoClient,
+        dependencies.tableName,
+      );
+      const pool = await loadPlayoffPool(
+        dependencies.dynamoClient,
+        dependencies.tableName,
+        season,
+      );
+      const picks = applyMissedBurns(
+        playerIds,
+        pool.games,
+        pool.picks,
+        dependencies.clock.now(),
+      );
+      const body: PlayoffResponse = {
+        season,
+        status: pool.status,
+        games: sortGames(pool.games),
+        picks,
+        standings: playoffStandings(playerIds, picks),
+      };
+      return {
+        statusCode: 200,
+        headers: JSON_HEADERS,
+        body: JSON.stringify(body),
+      };
+    } catch (error) {
+      logger.error('Failed to load playoffs', error);
+      const response: ApiErrorResponse = {
+        error: {
+          code: ErrorCodes.INTERNAL_ERROR,
+          message: 'Unable to load playoffs',
+        },
+      };
+      return {
+        statusCode: 500,
+        headers: JSON_HEADERS,
+        body: JSON.stringify(response),
+      };
+    }
+  };
+}
+
+let runtimeHandler:
+  | ((event: ApiGatewayJwtEvent) => Promise<LambdaResponse>)
+  | undefined;
+
+async function getRuntimeHandler(): Promise<
+  (event: ApiGatewayJwtEvent) => Promise<LambdaResponse>
+> {
+  if (runtimeHandler) {
+    return runtimeHandler;
+  }
+  const tableName = process.env.TABLE_NAME;
+  if (!tableName) {
+    throw new Error('TABLE_NAME is required');
+  }
+  const { DynamoDBClient } = await import('@aws-sdk/client-dynamodb');
+  const { DynamoDBDocumentClient } = await import('@aws-sdk/lib-dynamodb');
+  runtimeHandler = createPlayoffsHandler({
+    dynamoClient: DynamoDBDocumentClient.from(new DynamoDBClient({})),
+    tableName,
+    clock: { now: () => new Date() },
+  });
+  return runtimeHandler;
+}
+
+export async function handler(
+  event: ApiGatewayJwtEvent,
+): Promise<LambdaResponse> {
+  const run = await getRuntimeHandler();
+  return run(event);
+}

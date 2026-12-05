@@ -2,11 +2,14 @@ import type {
   ApiErrorResponse,
   CurrentWeekResponse,
   ErrorCode,
+  PlayoffResponse,
   PushSubscriptionRequest,
   PushVapidResponse,
   StandingsResponse,
   SubmitPickRequest,
   SubmitPickResponse,
+  SubmitPlayoffPickRequest,
+  SubmitPlayoffPickResponse,
   SubmitSurvivorPickRequest,
   SubmitSurvivorPickResponse,
   WeekSummary,
@@ -106,7 +109,15 @@ export async function loadStandings(
     const weeks = listMockWeeks();
     const current = weeks.find((week) => week.isCurrent) ?? weeks[0];
     if (!current) {
-      return { season: 0, currentWeek: 0, players: [] };
+      return {
+        season: 0,
+        currentWeek: 0,
+        players: [],
+        regularSeasonComplete: false,
+        seasonWinners: [],
+        playoffStatus: 'pending',
+        playoffLeaders: [],
+      };
     }
 
     return computeStandingsFromPicks(
@@ -180,6 +191,29 @@ export async function submitSurvivorPick(
   });
 
   return parseResponse<SubmitSurvivorPickResponse>(response);
+}
+
+export async function loadPlayoffs(
+  accessToken: string,
+  apiBaseUrl = '/api',
+): Promise<PlayoffResponse> {
+  const response = await fetch(`${apiBaseUrl}/playoffs`, {
+    headers: authHeaders(accessToken),
+  });
+  return parseResponse<PlayoffResponse>(response);
+}
+
+export async function submitPlayoffPick(
+  accessToken: string,
+  request: SubmitPlayoffPickRequest,
+  apiBaseUrl = '/api',
+): Promise<SubmitPlayoffPickResponse> {
+  const response = await fetch(`${apiBaseUrl}/playoffs/picks`, {
+    method: 'POST',
+    headers: authHeaders(accessToken),
+    body: JSON.stringify(request),
+  });
+  return parseResponse<SubmitPlayoffPickResponse>(response);
 }
 
 export async function loadPushVapidKey(

@@ -77,10 +77,88 @@ export interface PlayerStandings {
   survivorStatus: SurvivorPlayerStatus | null;
 }
 
+export type PlayoffPoolStatus = 'pending' | 'open' | 'complete';
+
+export type PlayoffRound =
+  | 'wild_card'
+  | 'divisional'
+  | 'conference'
+  | 'super_bowl';
+
+export type PlayoffPickResult = 'pending' | 'win' | 'loss' | 'miss';
+
+/** Regular-season co-leaders when more than one player shares the best record. */
+export interface SeasonWinner {
+  playerId: string;
+  record: WinLossTie;
+}
+
+export interface PlayoffLeader {
+  playerId: string;
+  points: number;
+}
+
 export interface StandingsResponse {
   season: number;
   currentWeek: number;
   players: PlayerStandings[];
+  /** True once every Week 18 game is final. */
+  regularSeasonComplete: boolean;
+  seasonWinners: SeasonWinner[];
+  playoffStatus: PlayoffPoolStatus;
+  /** Set when the playoff pool is complete. Ties are included; no tiebreaker. */
+  playoffLeaders: PlayoffLeader[];
+}
+
+export interface PlayoffGame {
+  id: string;
+  round: PlayoffRound;
+  awayTeam: string;
+  homeTeam: string;
+  awayAbbr: string;
+  homeAbbr: string;
+  commenceTime: string;
+  awayScore: number | null;
+  homeScore: number | null;
+  status: 'scheduled' | 'in_progress' | 'final';
+}
+
+export interface PlayoffPick {
+  playerId: string;
+  gameId: string;
+  /** Empty when the pick was an automatic miss. */
+  pickedTeam: string;
+  confidence: number;
+  submittedAt: string;
+  updatedAt: string;
+  result: PlayoffPickResult;
+  points: number;
+  burned: boolean;
+}
+
+export interface PlayoffStanding {
+  playerId: string;
+  points: number;
+  remainingValues: number[];
+}
+
+export interface PlayoffResponse {
+  season: number;
+  status: PlayoffPoolStatus;
+  games: PlayoffGame[];
+  /** Stored picks plus missed-game burns that have not been written yet. */
+  picks: PlayoffPick[];
+  standings: PlayoffStanding[];
+}
+
+export interface SubmitPlayoffPickRequest {
+  gameId: string;
+  pickedTeam: string;
+  confidence: number;
+}
+
+export interface SubmitPlayoffPickResponse {
+  pick: PlayoffPick;
 }
 
 export interface IncompletePicksPlayer {
@@ -202,6 +280,10 @@ export const ErrorCodes = {
   TEAM_ON_BYE: 'TEAM_ON_BYE',
   CHALLENGE_COMPLETE: 'CHALLENGE_COMPLETE',
   SURVIVOR_NOT_CONFIGURED: 'SURVIVOR_NOT_CONFIGURED',
+  PLAYOFFS_NOT_OPEN: 'PLAYOFFS_NOT_OPEN',
+  CONFIDENCE_TAKEN: 'CONFIDENCE_TAKEN',
+  INVALID_CONFIDENCE: 'INVALID_CONFIDENCE',
+  INVALID_TEAM: 'INVALID_TEAM',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
 } as const;
 

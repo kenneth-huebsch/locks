@@ -1,6 +1,7 @@
 import {
   EspnScoreboardResponseError,
   createEspnScoreboardClient,
+  parsePostseasonScoreboard,
   type HttpClient,
   type HttpResponse,
 } from './espn-scoreboard-client.js';
@@ -147,5 +148,80 @@ describe('espn-scoreboard-client', () => {
     await expect(client.fetchFinalScores('20260810')).rejects.toBeInstanceOf(
       EspnScoreboardResponseError,
     );
+  });
+});
+
+describe('parsePostseasonScoreboard', () => {
+  it('keeps real postseason matchups and skips TBD and other seasons', () => {
+    const events = parsePostseasonScoreboard(2026, 1, {
+      events: [
+        {
+          id: 401,
+          date: '2027-01-16T21:30:00Z',
+          season: { year: 2026, type: 3 },
+          competitions: [
+            {
+              date: '2027-01-16T21:30:00Z',
+              notes: [{ headline: 'AFC Wild Card Playoffs' }],
+              status: { type: { state: 'pre', completed: false } },
+              competitors: [
+                {
+                  homeAway: 'away',
+                  score: '0',
+                  team: { displayName: 'Buffalo Bills' },
+                },
+                {
+                  homeAway: 'home',
+                  score: '0',
+                  team: { displayName: 'Jacksonville Jaguars' },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          id: 'tbd',
+          date: '2027-01-16T18:00:00.000Z',
+          season: { year: 2026, type: 3 },
+          competitions: [
+            {
+              notes: [{ headline: 'Wild Card Playoffs' }],
+              competitors: [
+                { homeAway: 'away', team: { displayName: 'TBD' } },
+                { homeAway: 'home', team: { displayName: 'TBD' } },
+              ],
+            },
+          ],
+        },
+        {
+          id: 'other-year',
+          season: { year: 2025, type: 3 },
+          competitions: [
+            {
+              competitors: [
+                { homeAway: 'away', team: { displayName: 'Buffalo Bills' } },
+                { homeAway: 'home', team: { displayName: 'Houston Texans' } },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(events).toEqual([
+      expect.objectContaining({
+        id: '401',
+        week: 1,
+        headline: 'AFC Wild Card Playoffs',
+        awayTeam: 'Buffalo Bills',
+        homeTeam: 'Jacksonville Jaguars',
+        awayAbbr: 'BUF',
+        homeAbbr: 'JAX',
+        commenceTime: '2027-01-16T21:30:00.000Z',
+        status: 'scheduled',
+        awayScore: null,
+        homeScore: null,
+      }),
+    ]);
   });
 });

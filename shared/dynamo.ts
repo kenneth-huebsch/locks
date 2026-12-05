@@ -91,3 +91,36 @@ export function survivorPickSortKey(season: number, week: number): string {
 export function survivorPickGsi1SortKey(cognitoSub: string): string {
   return `${SURVIVOR_PICK_SK_PREFIX}${cognitoSub}`;
 }
+
+export function playoffPartitionKey(season: number): string {
+  return `PLAYOFF#${season}`;
+}
+
+export const PLAYOFF_META_SORT_KEY = 'META';
+
+export function playoffPickSortKey(season: number, gameId: string): string {
+  return `PLAYOFFPICK#${season}#GAME#${gameId}`;
+}
+
+export function playoffPickSortPrefix(season: number): string {
+  return `PLAYOFFPICK#${season}#`;
+}
+
+export function playoffValueSortKey(season: number, value: number): string {
+  return `PLAYOFFVAL#${season}#${formatWeekNumber(value)}`;
+}
+
+export function playoffValueSortPrefix(season: number): string {
+  return `PLAYOFFVAL#${season}#`;
+}
+
+export function playoffGsi1PartitionKey(season: number): string {
+  return playoffPartitionKey(season);
+}
+
+export function playoffPickGsi1SortKey(
+  cognitoSub: string,
+  gameId: string,
+): string {
+  return `PICK#${cognitoSub}#GAME#${gameId}`;
+}

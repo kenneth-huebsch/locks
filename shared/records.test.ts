@@ -4,7 +4,9 @@ import {
   computePlayerRecord,
   computePlayerRecordsById,
   computeStandingsFromPicks,
+  crownSeasonWinners,
   formatPlayerRecord,
+  isRegularSeasonComplete,
   recordsForWeek,
   recordsThroughWeek,
 } from './records.js';
@@ -144,6 +146,10 @@ describe('computeStandingsFromPicks', () => {
       season: 2026,
       currentWeek: 2,
       players: [],
+      regularSeasonComplete: false,
+      seasonWinners: [],
+      playoffStatus: 'pending',
+      playoffLeaders: [],
     });
   });
 
@@ -159,6 +165,10 @@ describe('computeStandingsFromPicks', () => {
     expect(computeStandingsFromPicks(picks, 2026, 2)).toEqual({
       season: 2026,
       currentWeek: 2,
+      regularSeasonComplete: false,
+      seasonWinners: [],
+      playoffStatus: 'pending',
+      playoffLeaders: [],
       players: [
         {
           playerId: 'jack',
@@ -272,5 +282,56 @@ describe('computeStandingsFromPicks', () => {
       { wins: 1, losses: 0, pushes: 0 },
       { wins: 0, losses: 0, pushes: 0 },
     ]);
+  });
+
+  it('charges an empty current week once the regular season is being finalized', () => {
+    const standings = computeStandingsFromPicks([], 2026, 2, ['kenny'], {
+      applyMissedPicksToCurrentWeek: true,
+    });
+    expect(standings.players[0]?.season).toEqual({
+      wins: 0,
+      losses: 6,
+      pushes: 0,
+    });
+  });
+});
+
+describe('season winner', () => {
+  it('is complete only when every Week 18 game is final', () => {
+    expect(isRegularSeasonComplete(17, [{ status: 'final' }])).toBe(false);
+    expect(isRegularSeasonComplete(18, [])).toBe(false);
+    expect(
+      isRegularSeasonComplete(18, [{ status: 'final' }, { status: 'scheduled' }]),
+    ).toBe(false);
+    expect(isRegularSeasonComplete(18, [{ status: 'final' }])).toBe(true);
+  });
+
+  it('crowns the most wins, then the fewest losses', () => {
+    expect(
+      crownSeasonWinners([
+        { playerId: 'jack', season: { wins: 30, losses: 22, pushes: 2 } },
+        { playerId: 'kenny', season: { wins: 32, losses: 20, pushes: 2 } },
+        { playerId: 'eric', season: { wins: 30, losses: 20, pushes: 4 } },
+      ]).map((winner) => winner.playerId),
+    ).toEqual(['kenny']);
+  });
+
+  it('uses fewer losses to separate equal win totals', () => {
+    expect(
+      crownSeasonWinners([
+        { playerId: 'jack', season: { wins: 30, losses: 22, pushes: 2 } },
+        { playerId: 'kenny', season: { wins: 30, losses: 20, pushes: 4 } },
+      ]).map((winner) => winner.playerId),
+    ).toEqual(['kenny']);
+  });
+
+  it('returns every co-leader when wins and losses match', () => {
+    const winners = crownSeasonWinners([
+      { playerId: 'kenny', season: { wins: 30, losses: 20, pushes: 4 } },
+      { playerId: 'jack', season: { wins: 30, losses: 20, pushes: 4 } },
+      { playerId: 'eric', season: { wins: 29, losses: 21, pushes: 4 } },
+    ]);
+    expect(winners.map((winner) => winner.playerId)).toEqual(['kenny', 'jack']);
+    expect(winners[0]?.record).toEqual({ wins: 30, losses: 20, pushes: 4 });
   });
 });

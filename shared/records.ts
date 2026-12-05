@@ -1,5 +1,20 @@
 import { parseSeasonWeekToken, seasonWeekToken } from './dynamo.js';
-import type { Pick, PlayerStandings, StandingsResponse, WinLossTie } from './types.js';
+import type {
+  Pick,
+  PlayerStandings,
+  SeasonWinner,
+  StandingsResponse,
+  WinLossTie,
+} from './types.js';
+
+export const REGULAR_SEASON_WEEK_COUNT = 18;
+
+const EMPTY_PLAYOFF_FIELDS = {
+  regularSeasonComplete: false,
+  seasonWinners: [] as SeasonWinner[],
+  playoffStatus: 'pending' as const,
+  playoffLeaders: [] as StandingsResponse['playoffLeaders'],
+};
 
 export function computePlayerRecord(picks: Pick[]): WinLossTie {
   const record: WinLossTie = { wins: 0, losses: 0, pushes: 0 };
@@ -83,11 +98,64 @@ export function computePlayerRecordsById(picks: Pick[]): Record<string, string> 
   return records;
 }
 
+export function isRegularSeasonComplete(
+  currentWeek: number,
+  currentWeekGames: readonly { status: string }[],
+): boolean {
+  return (
+    currentWeek === REGULAR_SEASON_WEEK_COUNT &&
+    currentWeekGames.length > 0 &&
+    currentWeekGames.every((game) => game.status === 'final')
+  );
+}
+
+/**
+ * Best regular-season record: more wins, then fewer losses.
+ * Equal wins and losses are co-leaders. Pushes do not break that tie.
+ */
+export function crownSeasonWinners(
+  players: readonly { playerId: string; season: WinLossTie }[],
+): SeasonWinner[] {
+  const first = players[0];
+  if (!first) {
+    return [];
+  }
+
+  let best = first.season;
+  for (const player of players) {
+    if (isBetterRegularSeasonRecord(player.season, best)) {
+      best = player.season;
+    }
+  }
+
+  return players
+    .filter((player) => recordsAreTied(player.season, best))
+    .map((player) => ({
+      playerId: player.playerId,
+      record: player.season,
+    }));
+}
+
+function isBetterRegularSeasonRecord(
+  candidate: WinLossTie,
+  incumbent: WinLossTie,
+): boolean {
+  if (candidate.wins !== incumbent.wins) {
+    return candidate.wins > incumbent.wins;
+  }
+  return candidate.losses < incumbent.losses;
+}
+
+function recordsAreTied(left: WinLossTie, right: WinLossTie): boolean {
+  return left.wins === right.wins && left.losses === right.losses;
+}
+
 export function computeStandingsFromPicks(
   picks: Pick[],
   season: number,
   currentWeek: number,
   rosterPlayerIds?: readonly string[],
+  options?: { applyMissedPicksToCurrentWeek?: boolean },
 ): StandingsResponse {
   const picksByPlayer = new Map<string, Pick[]>();
   for (const pick of picks) {
@@ -113,10 +181,12 @@ export function computeStandingsFromPicks(
       const token = seasonWeekToken(season, week);
       const { season: weekSeason, week: weekNumber } = parseSeasonWeekToken(token);
       const weekPicks = picksByWeek.get(token) ?? [];
-      const record =
-        week < currentWeek && weekPicks.length === 0
-          ? { wins: 0, losses: 3, pushes: 0 }
-          : computePlayerRecord(weekPicks);
+      const chargeMissedWeek =
+        (week < currentWeek || options?.applyMissedPicksToCurrentWeek === true) &&
+        weekPicks.length === 0;
+      const record = chargeMissedWeek
+        ? { wins: 0, losses: 3, pushes: 0 }
+        : computePlayerRecord(weekPicks);
       return {
         season: weekSeason,
         week: weekNumber,
@@ -147,5 +217,6 @@ export function computeStandingsFromPicks(
     season,
     currentWeek,
     players,
+    ...EMPTY_PLAYOFF_FIELDS,
   };
 }

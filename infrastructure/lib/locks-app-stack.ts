@@ -159,6 +159,23 @@ export class LocksAppStack extends Stack {
     });
     table.grantReadData(standingsFunction);
 
+    const playoffsFunction = new NodejsFunction(this, 'PlayoffsFunction', {
+      entry: 'backend/functions/playoffs.ts',
+      handler: 'handler',
+      runtime: Runtime.NODEJS_22_X,
+      architecture: Architecture.ARM_64,
+      timeout: Duration.seconds(10),
+      memorySize: 256,
+      environment: {
+        TABLE_NAME: table.tableName,
+      },
+      bundling: {
+        minify: true,
+        sourceMap: true,
+      },
+    });
+    table.grantReadData(playoffsFunction);
+
     const incompletePicksFunctionRole = new Role(
       this,
       'IncompletePicksFunctionRole',
@@ -389,6 +406,15 @@ function handler(event) {
       authorizer,
     });
     httpApi.addRoutes({
+      path: '/api/playoffs',
+      methods: [HttpMethod.GET],
+      integration: new HttpLambdaIntegration(
+        'PlayoffsIntegration',
+        playoffsFunction,
+      ),
+      authorizer,
+    });
+    httpApi.addRoutes({
       path: '/api/reminders/incomplete-picks',
       methods: [HttpMethod.GET],
       integration: new HttpLambdaIntegration(
@@ -448,6 +474,62 @@ function handler(event) {
       integration: new HttpLambdaIntegration(
         'SubmitPickIntegration',
         submitPickFunction,
+      ),
+      authorizer,
+    });
+
+    const submitPlayoffPickFunctionRole = new Role(
+      this,
+      'SubmitPlayoffPickFunctionRole',
+      {
+        assumedBy: new ServicePrincipal('lambda.amazonaws.com'),
+        description: 'Execution role for authenticated playoff pick submission',
+        managedPolicies: [
+          ManagedPolicy.fromAwsManagedPolicyName(
+            'service-role/AWSLambdaBasicExecutionRole',
+          ),
+        ],
+      },
+    );
+    submitPlayoffPickFunctionRole.addToPolicy(
+      new PolicyStatement({
+        actions: [
+          'dynamodb:ConditionCheckItem',
+          'dynamodb:GetItem',
+          'dynamodb:PutItem',
+          'dynamodb:Query',
+          'dynamodb:UpdateItem',
+          'dynamodb:TransactWriteItems',
+        ],
+        resources: [table.tableArn, `${table.tableArn}/index/*`],
+      }),
+    );
+    const submitPlayoffPickFunction = new NodejsFunction(
+      this,
+      'SubmitPlayoffPickFunction',
+      {
+        entry: 'backend/functions/submit-playoff-pick.ts',
+        handler: 'handler',
+        runtime: Runtime.NODEJS_22_X,
+        architecture: Architecture.ARM_64,
+        timeout: Duration.seconds(10),
+        memorySize: 256,
+        role: submitPlayoffPickFunctionRole,
+        environment: {
+          TABLE_NAME: table.tableName,
+        },
+        bundling: {
+          minify: true,
+          sourceMap: true,
+        },
+      },
+    );
+    httpApi.addRoutes({
+      path: '/api/playoffs/picks',
+      methods: [HttpMethod.POST],
+      integration: new HttpLambdaIntegration(
+        'SubmitPlayoffPickIntegration',
+        submitPlayoffPickFunction,
       ),
       authorizer,
     });
@@ -706,8 +788,11 @@ function handler(event) {
     gradeGamesFunctionRole.addToPolicy(
       new PolicyStatement({
         actions: [
+          'dynamodb:ConditionCheckItem',
           'dynamodb:GetItem',
+          'dynamodb:PutItem',
           'dynamodb:Query',
+          'dynamodb:TransactWriteItems',
           'dynamodb:UpdateItem',
         ],
         resources: [

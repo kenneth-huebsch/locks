@@ -8,6 +8,10 @@ import { OverallRecord } from './OverallRecord';
 const standings: StandingsResponse = {
   season: 2026,
   currentWeek: 2,
+  regularSeasonComplete: false,
+  seasonWinners: [],
+  playoffStatus: 'pending',
+  playoffLeaders: [],
   players: [
     {
       playerId: KENNY_SUB,
@@ -68,5 +72,35 @@ describe('OverallRecord', () => {
     expect(
       screen.getByText('Thanksgiving DraftKings:').closest('p'),
     ).toHaveTextContent('Thanksgiving DraftKings: $20 (Kenny)');
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('crowns co-leaders and fills the locks purse when the regular season is complete', () => {
+    render(
+      <OverallRecord
+        standings={{
+          ...standings,
+          regularSeasonComplete: true,
+          seasonWinners: [
+            {
+              playerId: KENNY_SUB,
+              record: { wins: 32, losses: 20, pushes: 2 },
+            },
+            {
+              playerId: JACK_SUB,
+              record: { wins: 32, losses: 20, pushes: 2 },
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Season co-leaders: Kenny and Jack (32-20-2)',
+    );
+    expect(screen.getAllByText('Co-leader')).toHaveLength(2);
+    expect(screen.getByText('Locks:').closest('p')).toHaveTextContent(
+      'Locks: $250 (Kenny, Jack)',
+    );
   });
 });

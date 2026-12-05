@@ -1,0 +1,280 @@
+import { validatePlayoffSubmission } from '../../shared/playoffs.js';
+import {
+  type ApiErrorResponse,
+  ErrorCodes,
+  type ErrorCode,
+  type PlayoffPick,
+  type SubmitPlayoffPickRequest,
+  type SubmitPlayoffPickResponse,
+} from '../../shared/types.js';
+import {
+  commitPlayoffPick,
+  loadPlayoffPool,
+  persistMissedBurns,
+  PlayoffSubmissionError,
+  PlayoffWriteConflict,
+  resolvePlayoffSeason,
+  type PlayoffDocumentClient,
+  type PlayoffPool,
+} from '../lib/playoff-store.js';
+
+export interface ApiGatewayJwtEvent {
+  body?: string;
+  requestContext: {
+    authorizer?: {
+      jwt?: {
+        claims: Record<string, string>;
+      };
+    };
+  };
+}
+
+interface LambdaResponse {
+  statusCode: number;
+  headers: Record<string, string>;
+  body: string;
+}
+
+export interface Clock {
+  now(): Date;
+}
+
+interface SubmitPlayoffPickDependencies {
+  dynamoClient: PlayoffDocumentClient;
+  tableName: string;
+  clock: Clock;
+  logger?: Pick<Console, 'error'>;
+}
+
+const JSON_HEADERS = { 'content-type': 'application/json' };
+
+function getPlayerSub(event: ApiGatewayJwtEvent): string | null {
+  const sub = event.requestContext.authorizer?.jwt?.claims.sub;
+  return typeof sub === 'string' && sub.length > 0 ? sub : null;
+}
+
+function parseRequest(body: string | undefined): SubmitPlayoffPickRequest | null {
+  if (!body) {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    typeof (parsed as SubmitPlayoffPickRequest).gameId !== 'string' ||
+    (parsed as SubmitPlayoffPickRequest).gameId.length === 0 ||
+    typeof (parsed as SubmitPlayoffPickRequest).pickedTeam !== 'string' ||
+    (parsed as SubmitPlayoffPickRequest).pickedTeam.length === 0 ||
+    typeof (parsed as SubmitPlayoffPickRequest).confidence !== 'number' ||
+    !Number.isFinite((parsed as SubmitPlayoffPickRequest).confidence)
+  ) {
+    return null;
+  }
+  return parsed as SubmitPlayoffPickRequest;
+}
+
+function errorResponse(
+  statusCode: number,
+  code: ErrorCode,
+  message: string,
+): LambdaResponse {
+  const response: ApiErrorResponse = { error: { code, message } };
+  return {
+    statusCode,
+    headers: JSON_HEADERS,
+    body: JSON.stringify(response),
+  };
+}
+
+function messageFor(code: ErrorCode, pool: PlayoffPool): string {
+  switch (code) {
+    case ErrorCodes.PLAYOFFS_NOT_OPEN:
+      return pool.status === 'complete'
+        ? 'The playoff pool is already complete'
+        : 'Playoffs open automatically once every Week 18 game is final';
+    case ErrorCodes.INVALID_CONFIDENCE:
+      return 'Confidence must be a whole number from 1 to 13';
+    case ErrorCodes.INVALID_TEAM:
+      return 'Pick one of the two teams in this game';
+    case ErrorCodes.GAME_NOT_FOUND:
+      return 'Game not found';
+    case ErrorCodes.GAME_STARTED:
+      return 'This game has already started';
+    case ErrorCodes.CONFIDENCE_TAKEN:
+      return 'That confidence value is already used';
+    default:
+      return 'Playoff pick could not be saved';
+  }
+}
+
+async function burnsForPlayer(
+  dependencies: SubmitPlayoffPickDependencies,
+  season: number,
+  playerId: string,
+  pool: PlayoffPool,
+): Promise<{ pool: PlayoffPool; picks: PlayoffPick[] }> {
+  const mine = (): PlayoffPick[] =>
+    pool.picks.filter((pick) => pick.playerId === playerId);
+  try {
+    const written = await persistMissedBurns({
+      dynamoClient: dependencies.dynamoClient,
+      tableName: dependencies.tableName,
+      season,
+      playerId,
+      games: pool.games,
+      picks: mine(),
+      now: dependencies.clock.now(),
+    });
+    return { pool, picks: [...mine(), ...written] };
+  } catch (error) {
+    if (!(error instanceof PlayoffWriteConflict)) {
+      throw error;
+    }
+    const reloaded = await loadPlayoffPool(
+      dependencies.dynamoClient,
+      dependencies.tableName,
+      season,
+    );
+    const reloadedMine = reloaded.picks.filter(
+      (pick) => pick.playerId === playerId,
+    );
+    const written = await persistMissedBurns({
+      dynamoClient: dependencies.dynamoClient,
+      tableName: dependencies.tableName,
+      season,
+      playerId,
+      games: reloaded.games,
+      picks: reloadedMine,
+      now: dependencies.clock.now(),
+    });
+    return { pool: reloaded, picks: [...reloadedMine, ...written] };
+  }
+}
+
+export function createSubmitPlayoffPickHandler(
+  dependencies: SubmitPlayoffPickDependencies,
+): (event: ApiGatewayJwtEvent) => Promise<LambdaResponse> {
+  const logger = dependencies.logger ?? console;
+
+  return async (event) => {
+    const playerId = getPlayerSub(event);
+    if (!playerId) {
+      return errorResponse(
+        500,
+        ErrorCodes.INTERNAL_ERROR,
+        'Authenticated player identity is missing',
+      );
+    }
+    const request = parseRequest(event.body);
+    if (!request) {
+      return {
+        statusCode: 400,
+        headers: JSON_HEADERS,
+        body: JSON.stringify({
+          error: { message: 'Invalid request body' },
+        }),
+      };
+    }
+
+    try {
+      const season = await resolvePlayoffSeason(
+        dependencies.dynamoClient,
+        dependencies.tableName,
+      );
+      const loaded = await loadPlayoffPool(
+        dependencies.dynamoClient,
+        dependencies.tableName,
+        season,
+      );
+      const { pool, picks } = await burnsForPlayer(
+        dependencies,
+        season,
+        playerId,
+        loaded,
+      );
+      const code = validatePlayoffSubmission({
+        status: pool.status,
+        game: pool.games.find((game) => game.id === request.gameId),
+        existingPicks: picks,
+        gameId: request.gameId,
+        pickedTeam: request.pickedTeam,
+        confidence: request.confidence,
+        now: dependencies.clock.now(),
+      });
+      if (code) {
+        const statusCode =
+          code === ErrorCodes.GAME_NOT_FOUND
+            ? 404
+            : code === ErrorCodes.INVALID_CONFIDENCE ||
+                code === ErrorCodes.INVALID_TEAM
+              ? 400
+              : 409;
+        return errorResponse(statusCode, code, messageFor(code, pool));
+      }
+
+      const pick = await commitPlayoffPick({
+        dynamoClient: dependencies.dynamoClient,
+        tableName: dependencies.tableName,
+        season,
+        playerId,
+        gameId: request.gameId,
+        pickedTeam: request.pickedTeam,
+        confidence: request.confidence,
+        existingPicks: picks,
+        now: dependencies.clock.now(),
+      });
+      const response: SubmitPlayoffPickResponse = { pick };
+      return {
+        statusCode: 200,
+        headers: JSON_HEADERS,
+        body: JSON.stringify(response),
+      };
+    } catch (error) {
+      if (error instanceof PlayoffSubmissionError) {
+        return errorResponse(error.statusCode, error.code, error.message);
+      }
+      logger.error('Playoff pick submission failed', error);
+      return errorResponse(
+        500,
+        ErrorCodes.INTERNAL_ERROR,
+        'Unable to save playoff pick',
+      );
+    }
+  };
+}
+
+let runtimeHandler:
+  | ((event: ApiGatewayJwtEvent) => Promise<LambdaResponse>)
+  | undefined;
+
+async function getRuntimeHandler(): Promise<
+  (event: ApiGatewayJwtEvent) => Promise<LambdaResponse>
+> {
+  if (runtimeHandler) {
+    return runtimeHandler;
+  }
+  const tableName = process.env.TABLE_NAME;
+  if (!tableName) {
+    throw new Error('TABLE_NAME is required');
+  }
+  const { DynamoDBClient } = await import('@aws-sdk/client-dynamodb');
+  const { DynamoDBDocumentClient } = await import('@aws-sdk/lib-dynamodb');
+  runtimeHandler = createSubmitPlayoffPickHandler({
+    dynamoClient: DynamoDBDocumentClient.from(new DynamoDBClient({})),
+    tableName,
+    clock: { now: () => new Date() },
+  });
+  return runtimeHandler;
+}
+
+export async function handler(
+  event: ApiGatewayJwtEvent,
+): Promise<LambdaResponse> {
+  const run = await getRuntimeHandler();
+  return run(event);
+}

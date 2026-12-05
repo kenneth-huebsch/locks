@@ -219,6 +219,36 @@ When every game on the slate is final, alive players without a pick are
 eliminated. Lifecycle then resolves sole winner, mass-elim co-winners, or
 Week 18 co-winners.
 
+### Playoff confidence pool
+
+Separate competition for the same roster. It does not reuse week partitions
+or regular-season pick items, so existing locks history stays put. No seed
+and no backfill: `grade-games` opens the pool on the run that first sees
+every Week 18 game final, then keeps syncing until the Super Bowl is final.
+
+ESPN postseason scoreboard (`seasontype=3`, weeks 1–5, `dates=<season year>`)
+is the schedule and score source. Round comes from the competition-note
+headline (`Wild Card`, `Divisional`, `Championship`, `Super Bowl`), not the
+week index — the Super Bowl is week 5 when the Pro Bowl occupies week 4, and
+week 4 when it does not. Pro Bowl headlines and `TBD` teams are ignored.
+Straight-up picks do not use The Odds API.
+
+| Entity | PK | SK | Notes |
+|---|---|---|---|
+| Pool meta | `PLAYOFF#<year>` | `META` | `status`: `open` \| `complete`. Missing item means `pending` |
+| Game | `PLAYOFF#<year>` | `GAME#<espnEventId>` | `round`, teams, kickoff, scores. Kickoff freezes the row; later writes only fill a final score |
+| Pick | `PLAYER#<cognitoSub>` | `PLAYOFFPICK#<year>#GAME#<eventId>` | Editable until kickoff. `confidence` 1–13, `result`: `pending` \| `win` \| `loss` \| `miss`, `points`, `burned` |
+| Value claim | `PLAYER#<cognitoSub>` | `PLAYOFFVAL#<year>#<nn>` | `gameId` holds the game using that value. Cleared to empty when the player moves the value; the runtime boundary has no `DeleteItem` |
+
+Pick GSI1: `GSI1PK = PLAYOFF#<year>`, `GSI1SK = PICK#<cognitoSub>#GAME#<eventId>`.
+
+A correct final scores `confidence` points. A wrong final scores 0. A game
+with no pick at kickoff scores 0 and consumes the player's lowest unused
+value (`burned: true`). Values are unique for the whole postseason. The
+runtime boundary cannot delete items, so a changed value releases the old
+claim by setting `gameId` to empty inside the same transaction that claims
+the new value.
+
 ## Transaction boundaries
 
 ### Pick submission (`POST /api/picks`)

@@ -99,6 +99,10 @@ const pastWeek: CurrentWeekResponse = {
 const standings: StandingsResponse = {
   season: 2026,
   currentWeek: 3,
+  regularSeasonComplete: false,
+  seasonWinners: [],
+  playoffStatus: 'pending',
+  playoffLeaders: [],
   players: [
     {
       playerId: KENNY_SUB,
@@ -289,6 +293,7 @@ describe('App', () => {
     renderApp();
 
     expect(await screen.findByRole('button', { name: /^weeks$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^playoffs$/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^standings$/i })).toBeInTheDocument();
     expect(screen.getByLabelText(/^select week$/i)).toBeInTheDocument();
     expect(screen.getByRole('option', { name: /week 3 \(current\)/i })).toBeInTheDocument();
