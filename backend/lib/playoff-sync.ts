@@ -9,10 +9,12 @@ import type { PlayoffGame, PlayoffPick } from '../../shared/types.js';
 import {
   completePlayoffPool,
   gradeStoredPlayoffPick,
+  loadPlayerPlayoffPicks,
   loadPlayoffPool,
   loadPlayoffStatus,
   openPlayoffPool,
   persistMissedBurns,
+  PlayoffWriteConflict,
   upsertPlayoffGame,
   type PlayoffDocumentClient,
 } from './playoff-store.js';
@@ -96,20 +98,33 @@ export async function syncPlayoffPool(
     input.season,
   );
   let burns = 0;
-  const picks: PlayoffPick[] = [...pool.picks];
+  const picks: PlayoffPick[] = [];
   for (const playerId of input.playerIds) {
-    const mine = picks.filter((pick) => pick.playerId === playerId);
-    const written = await persistMissedBurns({
-      dynamoClient: input.dynamoClient,
-      tableName: input.tableName,
-      season: input.season,
-      playerId,
-      games: pool.games,
-      picks: mine,
-      now: input.now,
-    });
-    burns += written.length;
-    picks.push(...written);
+    try {
+      const mine = await loadPlayerPlayoffPicks(
+        input.dynamoClient,
+        input.tableName,
+        input.season,
+        playerId,
+      );
+      const written = await persistMissedBurns({
+        dynamoClient: input.dynamoClient,
+        tableName: input.tableName,
+        season: input.season,
+        playerId,
+        games: pool.games,
+        picks: mine,
+        now: input.now,
+      });
+      burns += written.length;
+      picks.push(...mine, ...written);
+    } catch (error) {
+      if (!(error instanceof PlayoffWriteConflict)) {
+        throw error;
+      }
+      // One player's claim race must not stop burns or grading for the rest.
+      logger.error(`Playoff burn conflict for ${playerId}`, error);
+    }
   }
 
   let picksGraded = 0;

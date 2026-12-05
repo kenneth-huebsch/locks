@@ -725,16 +725,23 @@ export function createGradeGamesHandler(
         week >= REGULAR_SEASON_WEEK_COUNT &&
         dependencies.syncPlayoffs
       ) {
-        await dependencies.syncPlayoffs({
-          season,
-          week,
-          weekGames: weekGames.map((game) => ({
-            status:
-              finalScoresByGameId.has(game.id) || game.status === 'final'
-                ? 'final'
-                : game.status,
-          })),
-        });
+        try {
+          await dependencies.syncPlayoffs({
+            season,
+            week,
+            weekGames: weekGames.map((game) => ({
+              status:
+                finalScoresByGameId.has(game.id) || game.status === 'final'
+                  ? 'final'
+                  : game.status,
+            })),
+          });
+        } catch (error) {
+          // Regular-season grading has already been written. A playoff or
+          // ESPN failure must not fail that result, and this catch does not
+          // hide errors from the regular-season path above.
+          logger.error('Playoff sync failed', error);
+        }
       }
 
       logger.info(

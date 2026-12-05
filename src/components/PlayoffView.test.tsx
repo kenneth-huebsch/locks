@@ -3,7 +3,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { PlayoffResponse } from '../../shared/types';
-import { KENNY_SUB } from '../lib/players';
+import { JACK_SUB, KENNY_SUB } from '../lib/players';
 import { PlayoffView } from './PlayoffView';
 
 const NOW = new Date('2027-01-15T18:00:00.000Z');
@@ -27,6 +27,7 @@ function playoff(overrides: Partial<PlayoffResponse> = {}): PlayoffResponse {
       },
     ],
     picks: [],
+    opponentsPicked: [],
     standings: [
       {
         playerId: KENNY_SUB,
@@ -120,5 +121,64 @@ describe('PlayoffView', () => {
     expect(screen.getByText('Missed — burned 1 for 0')).toBeInTheDocument();
     expect(screen.getByLabelText('Value 1 used')).toHaveClass('line-through');
     expect(screen.queryByRole('button', { name: 'Save pick' })).not.toBeInTheDocument();
+  });
+
+  it('hides another player’s pick until kickoff and shows it after', () => {
+    const { rerender } = render(
+      <PlayoffView
+        now={NOW}
+        onSubmit={vi.fn()}
+        playoff={playoff({
+          opponentsPicked: [{ playerId: JACK_SUB, gameId: 'sun' }],
+          picks: [],
+        })}
+        userSub={KENNY_SUB}
+      />,
+    );
+
+    expect(screen.getByText('Jack has picked')).toBeInTheDocument();
+    expect(screen.queryByText(/Chiefs/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/· 13/)).not.toBeInTheDocument();
+
+    rerender(
+      <PlayoffView
+        now={new Date('2027-01-17T20:00:00.000Z')}
+        onSubmit={vi.fn()}
+        playoff={playoff({
+          games: [
+            {
+              id: 'sun',
+              round: 'wild_card',
+              awayTeam: 'Kansas City Chiefs',
+              homeTeam: 'Buffalo Bills',
+              awayAbbr: 'KC',
+              homeAbbr: 'BUF',
+              commenceTime: '2027-01-17T18:00:00.000Z',
+              awayScore: null,
+              homeScore: null,
+              status: 'in_progress',
+            },
+          ],
+          opponentsPicked: [],
+          picks: [
+            {
+              playerId: JACK_SUB,
+              gameId: 'sun',
+              pickedTeam: 'Kansas City Chiefs',
+              confidence: 13,
+              submittedAt: '2027-01-15T12:00:00.000Z',
+              updatedAt: '2027-01-15T12:00:00.000Z',
+              result: 'pending',
+              points: 0,
+              burned: false,
+            },
+          ],
+        })}
+        userSub={KENNY_SUB}
+      />,
+    );
+
+    expect(screen.getByText(/Jack: Kansas City Chiefs · 13/)).toBeInTheDocument();
+    expect(screen.queryByText('Jack has picked')).not.toBeInTheDocument();
   });
 });

@@ -2,6 +2,7 @@ import { gradeStraightUp } from './grading.js';
 import type {
   ErrorCode,
   PlayoffGame,
+  PlayoffOpponentPick,
   PlayoffPick,
   PlayoffPoolStatus,
   PlayoffRound,
@@ -362,6 +363,56 @@ export function playoffStandings(
     }
     return playerIds.indexOf(left.playerId) - playerIds.indexOf(right.playerId);
   });
+}
+
+export interface PlayoffViewerBoard {
+  picks: PlayoffPick[];
+  opponentsPicked: PlayoffOpponentPick[];
+  standings: PlayoffStanding[];
+}
+
+/**
+ * Hide other players' teams and confidence values until kickoff.
+ * Points count only locked games, and only the viewer gets a list of
+ * remaining values.
+ */
+export function playoffBoardForViewer(
+  viewerId: string,
+  playerIds: readonly string[],
+  games: readonly PlayoffGame[],
+  picks: readonly PlayoffPick[],
+  now: Date,
+): PlayoffViewerBoard {
+  const locked = new Set(
+    games.filter((game) => isPlayoffGameLocked(game, now)).map((game) => game.id),
+  );
+  const visible = picks.filter(
+    (pick) => pick.playerId === viewerId || locked.has(pick.gameId),
+  );
+  const opponentsPicked = picks
+    .filter((pick) => pick.playerId !== viewerId && !locked.has(pick.gameId))
+    .map((pick) => ({ playerId: pick.playerId, gameId: pick.gameId }));
+
+  const standings = playerIds.map((playerId) => {
+    const mine = picks.filter((pick) => pick.playerId === playerId);
+    const points = mine
+      .filter((pick) => locked.has(pick.gameId))
+      .reduce((total, pick) => total + pick.points, 0);
+    return {
+      playerId,
+      points,
+      remainingValues:
+        playerId === viewerId ? remainingConfidenceValues(mine) : [],
+    };
+  });
+  standings.sort((left, right) => {
+    if (left.points !== right.points) {
+      return right.points - left.points;
+    }
+    return playerIds.indexOf(left.playerId) - playerIds.indexOf(right.playerId);
+  });
+
+  return { picks: visible, opponentsPicked, standings };
 }
 
 /** Highest point total. Every player on that total is a co-leader. */

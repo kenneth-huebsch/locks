@@ -224,4 +224,49 @@ describe('parsePostseasonScoreboard', () => {
       }),
     ]);
   });
+
+  it('does not treat a postponed game as final', () => {
+    const events = parsePostseasonScoreboard(2025, 1, {
+      events: [
+        {
+          id: 'postponed',
+          season: { year: 2025, type: 3 },
+          competitions: [
+            {
+              date: '2026-01-11T18:00:00Z',
+              notes: [{ headline: 'AFC Wild Card Playoffs' }],
+              status: {
+                type: {
+                  completed: false,
+                  state: 'post',
+                  name: 'STATUS_POSTPONED',
+                },
+              },
+              competitors: [
+                {
+                  homeAway: 'away',
+                  score: '0',
+                  team: { displayName: 'Buffalo Bills' },
+                },
+                {
+                  homeAway: 'home',
+                  score: '0',
+                  team: { displayName: 'Jacksonville Jaguars' },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(events).toEqual([
+      expect.objectContaining({
+        id: 'postponed',
+        status: 'scheduled',
+        awayScore: null,
+        homeScore: null,
+      }),
+    ]);
+  });
 });

@@ -57,6 +57,7 @@ const PENDING_PLAYOFFS: PlayoffResponse = {
   status: 'pending',
   games: [],
   picks: [],
+  opponentsPicked: [],
   standings: [],
 };
 

@@ -6,6 +6,7 @@ import {
   gradePlayoffPick,
   isPlayoffGameLocked,
   planMissedBurns,
+  playoffBoardForViewer,
   playoffGamesFromEvents,
   playoffLeaderIds,
   playoffStandings,
@@ -89,6 +90,16 @@ describe('playoffGamesFromEvents', () => {
     expect(wildCard.some((entry) => entry.id === 'wc-6')).toBe(false);
     expect(games.find((entry) => entry.round === 'super_bowl')?.id).toBe('sb');
     expect(games.some((entry) => entry.id === 'pb')).toBe(false);
+  });
+
+  it('orders games that share a kickoff by ESPN event id', () => {
+    const kickoff = '2027-01-16T21:30:00.000Z';
+    const games = playoffGamesFromEvents([
+      event('espn-20', 1, 'Wild Card Playoffs', kickoff),
+      event('espn-3', 1, 'Wild Card Playoffs', kickoff),
+    ]);
+
+    expect(games.map((game) => game.id)).toEqual(['espn-20', 'espn-3']);
   });
 });
 
@@ -228,6 +239,50 @@ describe('playoff scoring', () => {
       ['jack', 8],
     ]);
     expect(playoffLeaderIds(standings)).toEqual(['kenny', 'eric']);
+  });
+});
+
+describe('playoff pick visibility', () => {
+  it('hides other players until kickoff without leaking values or points', () => {
+    const games = [
+      game('open', '2027-01-18T18:00:00.000Z'),
+      game('locked', '2027-01-16T18:00:00.000Z', { status: 'final' }),
+    ];
+    const picks = [
+      pick('open', 13, { playerId: 'jack', points: 13, result: 'win' }),
+      pick('locked', 4, {
+        playerId: 'jack',
+        points: 4,
+        result: 'win',
+        pickedTeam: 'Buffalo Bills',
+      }),
+      pick('open', 8, { playerId: 'kenny' }),
+    ];
+
+    const board = playoffBoardForViewer(
+      'kenny',
+      ['kenny', 'jack'],
+      games,
+      picks,
+      NOW,
+    );
+
+    expect(board.picks.map((entry) => [entry.playerId, entry.gameId, entry.confidence])).toEqual([
+      ['jack', 'locked', 4],
+      ['kenny', 'open', 8],
+    ]);
+    expect(board.opponentsPicked).toEqual([
+      { playerId: 'jack', gameId: 'open' },
+    ]);
+    expect(board.standings).toEqual([
+      { playerId: 'jack', points: 4, remainingValues: [] },
+      {
+        playerId: 'kenny',
+        points: 0,
+        remainingValues: [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13],
+      },
+    ]);
+    expect(JSON.stringify(board.opponentsPicked)).not.toContain('13');
   });
 });
 

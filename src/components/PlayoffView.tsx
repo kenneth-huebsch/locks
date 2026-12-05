@@ -91,7 +91,8 @@ export function PlayoffView({
       <p className="mt-4 max-w-xl text-sm text-slate-700">
         Straight up. Each value from 1 to 13 is used once. A correct pick
         scores that value. Miss kickoff and your lowest unused value burns
-        for 0. You can change a pick until that game starts.
+        for 0. You can change a pick until that game starts. Other players'
+        picks stay hidden until kickoff.
       </p>
 
       {playoff.status === 'complete' && leaderPoints !== undefined ? (
@@ -151,6 +152,9 @@ export function PlayoffView({
                     myPick={myPicks.find((pick) => pick.gameId === game.id)}
                     now={now}
                     onSubmit={onSubmit}
+                    opponentsPicked={playoff.opponentsPicked
+                      .filter((pick) => pick.gameId === game.id)
+                      .map((pick) => pick.playerId)}
                     otherPicks={playoff.picks.filter(
                       (pick) =>
                         pick.gameId === game.id && pick.playerId !== userSub,
@@ -210,6 +214,7 @@ function PlayoffGameCard({
   game,
   myPick,
   otherPicks,
+  opponentsPicked = [],
   choices,
   now,
   onSubmit,
@@ -217,6 +222,7 @@ function PlayoffGameCard({
   game: PlayoffGame;
   myPick?: PlayoffPick;
   otherPicks: PlayoffPick[];
+  opponentsPicked?: readonly string[];
   choices: number[];
   now: Date;
   onSubmit: (input: SubmitPlayoffPickRequest) => Promise<void>;
@@ -333,8 +339,11 @@ function PlayoffGameCard({
         </form>
       )}
 
-      {otherPicks.length > 0 ? (
+      {otherPicks.length > 0 || opponentsPicked.length > 0 ? (
         <ul className="mt-4 space-y-1 text-sm text-slate-700">
+          {opponentsPicked.map((playerId) => (
+            <li key={playerId}>{playerName(playerId)} has picked</li>
+          ))}
           {otherPicks.map((pick) => (
             <li key={pick.playerId}>
               {playerName(pick.playerId)}:{' '}

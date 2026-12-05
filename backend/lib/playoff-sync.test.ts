@@ -1,4 +1,10 @@
-import { GetCommand, PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import {
+  GetCommand,
+  PutCommand,
+  QueryCommand,
+  TransactWriteCommand,
+  UpdateCommand,
+} from '@aws-sdk/lib-dynamodb';
 import type { PostseasonEventInput } from '../../shared/playoffs.js';
 import { syncPlayoffPool } from './playoff-sync.js';
 
@@ -112,4 +118,196 @@ describe('syncPlayoffPool', () => {
       );
     expect(grade).toBeDefined();
   });
+
+  it('opens a pending pool once Week 18 is final', async () => {
+    const { send, items } = memoryDynamo();
+    const result = await syncPlayoffPool({
+      dynamoClient: { send } as never,
+      tableName: 'locks',
+      season: 2026,
+      week: 18,
+      weekGames: [{ status: 'final' }],
+      now: NOW,
+      playerIds: ['kenny'],
+      loadEvents: async () => [event({ commenceTime: '2027-02-01T18:00:00.000Z' })],
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+
+    expect(result.status).toBe('open');
+    expect(items.get('PLAYOFF#2026|META')).toMatchObject({ status: 'open' });
+    expect(
+      [...items.keys()].some((key) => key.startsWith('PLAYOFF#2026|GAME#')),
+    ).toBe(true);
+  });
+
+  it('marks the pool complete when all 13 games are final', async () => {
+    const { send, items } = memoryDynamo();
+    const result = await syncPlayoffPool({
+      dynamoClient: { send } as never,
+      tableName: 'locks',
+      season: 2026,
+      week: 18,
+      weekGames: [{ status: 'final' }],
+      now: new Date('2026-12-01T00:00:00.000Z'),
+      playerIds: ['kenny'],
+      loadEvents: async () => fullSlate(),
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+
+    expect(result.status).toBe('complete');
+    expect(items.get('PLAYOFF#2026|META')).toMatchObject({ status: 'complete' });
+  });
+
+  it('keeps grading the other players when one burn conflicts', async () => {
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const send = vi.fn(async (command) => {
+      if (command instanceof GetCommand) {
+        return { Item: { status: 'open', season: 2026 } };
+      }
+      if (command instanceof QueryCommand) {
+        const values = command.input.ExpressionAttributeValues ?? {};
+        if (values[':game'] === 'GAME#') {
+          return {
+            Items: [
+              {
+                id: 'wc-1',
+                round: 'wild_card',
+                awayTeam: 'Buffalo Bills',
+                homeTeam: 'Jacksonville Jaguars',
+                awayAbbr: 'BUF',
+                homeAbbr: 'JAX',
+                commenceTime: '2027-01-16T21:30:00.000Z',
+                awayScore: null,
+                homeScore: null,
+                status: 'scheduled',
+              },
+            ],
+          };
+        }
+        return { Items: [] };
+      }
+      if (command instanceof TransactWriteCommand) {
+        const owner = command.input.TransactItems?.[1]?.Put?.Item?.PK;
+        if (owner === 'PLAYER#kenny') {
+          const error = new Error('claim held');
+          error.name = 'TransactionCanceledException';
+          (
+            error as Error & { CancellationReasons: { Code: string }[] }
+          ).CancellationReasons = [
+            { Code: 'None' },
+            { Code: 'ConditionalCheckFailed' },
+          ];
+          throw error;
+        }
+      }
+      return {};
+    });
+
+    const result = await syncPlayoffPool({
+      dynamoClient: { send } as never,
+      tableName: 'locks',
+      season: 2026,
+      week: 18,
+      weekGames: [{ status: 'final' }],
+      now: NOW,
+      playerIds: ['kenny', 'jack'],
+      loadEvents: async () => [event()],
+      logger,
+    });
+
+    expect(result.status).toBe('open');
+    expect(result.burns).toBe(1);
+    expect(logger.error).toHaveBeenCalledWith(
+      'Playoff burn conflict for kenny',
+      expect.any(Error),
+    );
+  });
 });
+
+function fullSlate(): PostseasonEventInput[] {
+  const rows: Array<[number, number, string, string]> = [
+    [6, 1, 'Wild Card Playoffs', 'wc'],
+    [4, 2, 'Divisional Playoffs', 'div'],
+    [2, 3, 'AFC Championship', 'cc'],
+    [1, 4, 'Super Bowl LXI', 'sb'],
+  ];
+  return rows.flatMap(([count, week, headline, prefix]) =>
+    Array.from({ length: count }, (_, index) =>
+      event({
+        id: `${prefix}-${index}`,
+        week,
+        headline,
+        commenceTime: `2027-02-${String(week).padStart(2, '0')}T${String(18 + index).padStart(2, '0')}:00:00.000Z`,
+        status: 'final',
+        awayScore: 24,
+        homeScore: 17,
+      }),
+    ),
+  );
+}
+
+function memoryDynamo() {
+  const items = new Map<string, Record<string, unknown>>();
+  const send = vi.fn(async (command) => {
+    if (command instanceof GetCommand) {
+      const key = command.input.Key ?? {};
+      return { Item: items.get(`${key.PK}|${key.SK}`) };
+    }
+    if (command instanceof PutCommand) {
+      const item = command.input.Item as Record<string, unknown>;
+      const id = `${item.PK}|${item.SK}`;
+      if (
+        command.input.ConditionExpression?.includes('attribute_not_exists') &&
+        items.has(id)
+      ) {
+        const error = new Error('exists');
+        error.name = 'ConditionalCheckFailedException';
+        throw error;
+      }
+      items.set(id, { ...item });
+      return {};
+    }
+    if (command instanceof UpdateCommand) {
+      const key = command.input.Key ?? {};
+      const current = items.get(`${key.PK}|${key.SK}`);
+      if (!current) {
+        const error = new Error('missing');
+        error.name = 'ConditionalCheckFailedException';
+        throw error;
+      }
+      const values = command.input.ExpressionAttributeValues ?? {};
+      if (values[':complete']) {
+        current.status = values[':complete'];
+      }
+      if (values[':final']) {
+        current.status = values[':final'];
+        current.awayScore = values[':awayScore'];
+        current.homeScore = values[':homeScore'];
+      }
+      return {};
+    }
+    if (command instanceof QueryCommand) {
+      const values = command.input.ExpressionAttributeValues ?? {};
+      if (values[':game'] === 'GAME#') {
+        return {
+          Items: [...items.values()].filter(
+            (item) =>
+              item.PK === values[':pk'] && String(item.SK).startsWith('GAME#'),
+          ),
+        };
+      }
+      if (typeof values[':prefix'] === 'string') {
+        return {
+          Items: [...items.values()].filter(
+            (item) =>
+              item.PK === values[':pk'] &&
+              String(item.SK).startsWith(values[':prefix']),
+          ),
+        };
+      }
+      return { Items: [] };
+    }
+    return {};
+  });
+  return { send, items };
+}

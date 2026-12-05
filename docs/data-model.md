@@ -249,6 +249,19 @@ runtime boundary cannot delete items, so a changed value releases the old
 claim by setting `gameId` to empty inside the same transaction that claims
 the new value.
 
+`GET /api/playoffs` returns the caller’s own picks immediately. Other players’
+teams and confidence values are omitted until that game’s kickoff; the
+response only says that they have picked. Their remaining-value lists are
+empty, and point totals count only games that have already kicked off, so an
+unlocked pick cannot be inferred. Regular-season picks stay visible on submit.
+
+The submit path reads that player's picks with a consistent base-table query
+(`PK = PLAYER#<sub>`, `SK begins_with PLAYOFFPICK#<year>#`), not GSI1. The
+pick write is conditional on that read: `attribute_not_exists(PK)` for a new
+pick, or `confidence = <previous value>` when editing. A burn claim also
+accepts `gameId` already equal to that game, so a retry is a no-op instead of
+a conflict. One player's burn conflict does not stop the others.
+
 ## Transaction boundaries
 
 ### Pick submission (`POST /api/picks`)

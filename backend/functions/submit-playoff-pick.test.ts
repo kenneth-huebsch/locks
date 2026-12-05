@@ -151,13 +151,41 @@ describe('submit playoff pick', () => {
       pickedTeam: 'Jacksonville Jaguars',
       confidence: 3,
     });
-    const roles = edited.send.mock.calls
-      .map(([command]) => command)
-      .find((command) => command instanceof TransactWriteCommand);
-    const updates = roles?.input.TransactItems?.filter(
+    const command = edited.send.mock.calls
+      .map(([entry]) => entry)
+      .find((entry) => entry instanceof TransactWriteCommand);
+    const items = command?.input.TransactItems ?? [];
+    const release = items.find(
       (item: { Update?: { Key?: { SK?: string } } }) => item.Update,
     );
-    expect(updates?.[0]?.Update?.Key?.SK).toBe('PLAYOFFVAL#2026#12');
+    expect(release?.Update?.Key?.SK).toBe('PLAYOFFVAL#2026#12');
+    expect(release?.Update?.ConditionExpression).toBe('gameId = :gameId');
+    const claim = items.find(
+      (item: { Put?: { Item?: { SK?: string } } }) =>
+        item.Put?.Item?.SK === 'PLAYOFFVAL#2026#03',
+    );
+    expect(claim?.Put?.ConditionExpression).toContain('gameId = :gameId');
+    expect(claim?.Put?.ConditionExpression).toContain('gameId = :empty');
+    const pickPut = items.find(
+      (item: { Put?: { Item?: { confidence?: number; burned?: boolean } } }) =>
+        item.Put?.Item?.confidence === 3 && item.Put?.Item?.burned !== true,
+    );
+    expect(pickPut?.Put?.ConditionExpression).toContain('confidence = :prev');
+    expect(pickPut?.Put?.ExpressionAttributeValues?.[':prev']).toBe(12);
+
+    const createdCommand = created.send.mock.calls
+      .map(([entry]) => entry)
+      .find((entry) => entry instanceof TransactWriteCommand);
+    const createdPick = createdCommand?.input.TransactItems?.find(
+      (item: { Put?: { Item?: { confidence?: number; burned?: boolean } } }) =>
+        item.Put?.Item?.confidence === 12 && item.Put?.Item?.burned !== true,
+    );
+    expect(createdPick?.Put?.ConditionExpression).toBe('attribute_not_exists(PK)');
+    expect(
+      createdCommand?.input.TransactItems?.some(
+        (item: { Update?: unknown }) => item.Update,
+      ),
+    ).toBe(false);
   });
 
   it('burns a missed earlier game before accepting a later value', async () => {
@@ -182,6 +210,102 @@ describe('submit playoff pick', () => {
       gameId: 'sat',
       confidence: 1,
       points: 0,
+    });
+  });
+
+  it('returns INVALID_REQUEST when the body is not a pick', async () => {
+    const { handler } = createHandler([gameItem('late', FUTURE)]);
+    const response = await handler(request({ gameId: 'late' }));
+    expect(response.statusCode).toBe(400);
+    expect(JSON.parse(response.body).error.code).toBe('INVALID_REQUEST');
+  });
+
+  it('rejects the loser of two submits for the same new game', async () => {
+    const { handler, send } = createHandler([gameItem('late', FUTURE)]);
+    send.mockImplementation(async (command) => {
+      if (command instanceof TransactWriteCommand) {
+        const pickPut = command.input.TransactItems?.find(
+          (item: { Put?: { ConditionExpression?: string; Item?: { SK?: string } } }) =>
+            item.Put?.Item?.SK === 'PLAYOFFPICK#2026#GAME#late',
+        );
+        expect(pickPut?.Put?.ConditionExpression).toBe('attribute_not_exists(PK)');
+        const error = new Error('canceled');
+        error.name = 'TransactionCanceledException';
+        (error as Error & { CancellationReasons: { Code: string }[] }).CancellationReasons =
+          [
+            { Code: 'None' },
+            { Code: 'None' },
+            { Code: 'None' },
+            { Code: 'ConditionalCheckFailed' },
+          ];
+        throw error;
+      }
+      if (command instanceof GetCommand) {
+        const pk = command.input.Key?.PK;
+        if (pk === 'SEASON#ACTIVE') {
+          return { Item: { season: 2026, week: 18 } };
+        }
+        return { Item: { status: 'open', season: 2026 } };
+      }
+      if (command instanceof QueryCommand) {
+        const values = command.input.ExpressionAttributeValues ?? {};
+        if (values[':game'] === 'GAME#') {
+          return { Items: [gameItem('late', FUTURE)] };
+        }
+        return { Items: [] };
+      }
+      return {};
+    });
+
+    const response = await handler(
+      request({ gameId: 'late', pickedTeam: 'Buffalo Bills', confidence: 9 }),
+    );
+
+    expect(response.statusCode).toBe(409);
+    expect(JSON.parse(response.body).error.code).toBe('CONFIDENCE_TAKEN');
+    expect(JSON.parse(response.body).error.message).toMatch(/refresh/i);
+  });
+
+  it('maps a lost value claim to CONFIDENCE_TAKEN', async () => {
+    const { handler, send } = createHandler([gameItem('late', FUTURE)]);
+    send.mockImplementation(async (command) => {
+      if (command instanceof TransactWriteCommand) {
+        const error = new Error('canceled');
+        error.name = 'TransactionCanceledException';
+        (error as Error & { CancellationReasons: { Code: string }[] }).CancellationReasons =
+          [
+            { Code: 'None' },
+            { Code: 'None' },
+            { Code: 'ConditionalCheckFailed' },
+            { Code: 'None' },
+          ];
+        throw error;
+      }
+      if (command instanceof GetCommand) {
+        const pk = command.input.Key?.PK;
+        if (pk === 'SEASON#ACTIVE') {
+          return { Item: { season: 2026, week: 18 } };
+        }
+        return { Item: { status: 'open', season: 2026 } };
+      }
+      if (command instanceof QueryCommand) {
+        const values = command.input.ExpressionAttributeValues ?? {};
+        if (values[':game'] === 'GAME#') {
+          return { Items: [gameItem('late', FUTURE)] };
+        }
+        return { Items: [] };
+      }
+      return {};
+    });
+
+    const response = await handler(
+      request({ gameId: 'late', pickedTeam: 'Buffalo Bills', confidence: 9 }),
+    );
+
+    expect(response.statusCode).toBe(409);
+    expect(JSON.parse(response.body).error).toMatchObject({
+      code: 'CONFIDENCE_TAKEN',
+      message: 'That confidence value is already used',
     });
   });
 });

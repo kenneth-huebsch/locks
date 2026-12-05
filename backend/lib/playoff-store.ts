@@ -19,6 +19,7 @@ import {
   playoffPartitionKey,
   playoffPickGsi1SortKey,
   playoffPickSortKey,
+  playoffPickSortPrefix,
   playoffValueSortKey,
   PLAYOFF_META_SORT_KEY,
   playerPartitionKey,
@@ -401,13 +402,23 @@ export async function commitPlayoffPick(input: {
         season: input.season,
         ...pick,
       },
-      ConditionExpression:
-        'attribute_not_exists(PK) OR (#result = :pending AND (attribute_not_exists(burned) OR burned = :notBurned))',
-      ExpressionAttributeNames: { '#result': 'result' },
-      ExpressionAttributeValues: {
-        ':pending': 'pending',
-        ':notBurned': false,
-      },
+      // A stale "no pick" read must not overwrite a pick that landed first,
+      // and an edit must still be holding the confidence it read. Otherwise
+      // the claim Put can commit a value the pick no longer uses.
+      ...(existing
+        ? {
+            ConditionExpression:
+              'confidence = :prev AND #result = :pending AND (attribute_not_exists(burned) OR burned = :notBurned)',
+            ExpressionAttributeNames: { '#result': 'result' },
+            ExpressionAttributeValues: {
+              ':prev': existing.confidence,
+              ':pending': 'pending',
+              ':notBurned': false,
+            },
+          }
+        : {
+            ConditionExpression: 'attribute_not_exists(PK)',
+          }),
     },
   });
 
@@ -502,8 +513,11 @@ async function writeBurn(
                 updatedAt: pick.updatedAt,
               },
               ConditionExpression:
-                'attribute_not_exists(PK) OR gameId = :empty OR attribute_not_exists(gameId)',
-              ExpressionAttributeValues: { ':empty': RELEASED_GAME_ID },
+                'attribute_not_exists(PK) OR gameId = :gameId OR gameId = :empty OR attribute_not_exists(gameId)',
+              ExpressionAttributeValues: {
+                ':gameId': pick.gameId,
+                ':empty': RELEASED_GAME_ID,
+              },
             },
           },
           {
@@ -560,8 +574,8 @@ function submissionErrorFor(role: string): PlayoffSubmissionError {
     default:
       return new PlayoffSubmissionError(
         409,
-        ErrorCodes.GAME_STARTED,
-        'This pick is locked',
+        ErrorCodes.CONFIDENCE_TAKEN,
+        'That pick changed. Refresh and try again',
       );
   }
 }
@@ -582,6 +596,27 @@ async function queryPlayoffGames(
   return items.flatMap((item) => {
     const game = toPlayoffGame(item);
     return game ? [game] : [];
+  });
+}
+
+/** Consistent read of one player's picks. GSI1 is not a safe source for claims. */
+export async function loadPlayerPlayoffPicks(
+  dynamoClient: PlayoffDocumentClient,
+  tableName: string,
+  season: number,
+  playerId: string,
+): Promise<PlayoffPick[]> {
+  const items = await queryAll(dynamoClient, {
+    TableName: tableName,
+    KeyConditionExpression: 'PK = :pk AND begins_with(SK, :prefix)',
+    ExpressionAttributeValues: {
+      ':pk': playerPartitionKey(playerId),
+      ':prefix': playoffPickSortPrefix(season),
+    },
+  });
+  return items.flatMap((item) => {
+    const pick = toPlayoffPick(item);
+    return pick ? [pick] : [];
   });
 }
 

@@ -9,6 +9,7 @@ import {
 } from '../../shared/types.js';
 import {
   commitPlayoffPick,
+  loadPlayerPlayoffPicks,
   loadPlayoffPool,
   persistMissedBurns,
   PlayoffSubmissionError,
@@ -118,41 +119,47 @@ async function burnsForPlayer(
   playerId: string,
   pool: PlayoffPool,
 ): Promise<{ pool: PlayoffPool; picks: PlayoffPick[] }> {
-  const mine = (): PlayoffPick[] =>
-    pool.picks.filter((pick) => pick.playerId === playerId);
-  try {
-    const written = await persistMissedBurns({
+  const readMine = () =>
+    loadPlayerPlayoffPicks(
+      dependencies.dynamoClient,
+      dependencies.tableName,
+      season,
+      playerId,
+    );
+  const burn = (picks: PlayoffPick[]) =>
+    persistMissedBurns({
       dynamoClient: dependencies.dynamoClient,
       tableName: dependencies.tableName,
       season,
       playerId,
       games: pool.games,
-      picks: mine(),
+      picks,
       now: dependencies.clock.now(),
     });
-    return { pool, picks: [...mine(), ...written] };
+
+  try {
+    const current = await readMine();
+    const written = await burn(current);
+    return { pool, picks: [...current, ...written] };
   } catch (error) {
     if (!(error instanceof PlayoffWriteConflict)) {
       throw error;
     }
-    const reloaded = await loadPlayoffPool(
-      dependencies.dynamoClient,
-      dependencies.tableName,
-      season,
-    );
-    const reloadedMine = reloaded.picks.filter(
-      (pick) => pick.playerId === playerId,
-    );
-    const written = await persistMissedBurns({
-      dynamoClient: dependencies.dynamoClient,
-      tableName: dependencies.tableName,
-      season,
-      playerId,
-      games: reloaded.games,
-      picks: reloadedMine,
-      now: dependencies.clock.now(),
-    });
-    return { pool: reloaded, picks: [...reloadedMine, ...written] };
+  }
+
+  try {
+    const current = await readMine();
+    const written = await burn(current);
+    return { pool, picks: [...current, ...written] };
+  } catch (error) {
+    if (error instanceof PlayoffWriteConflict) {
+      throw new PlayoffSubmissionError(
+        409,
+        ErrorCodes.CONFIDENCE_TAKEN,
+        'That confidence value is already used',
+      );
+    }
+    throw error;
   }
 }
 
@@ -172,13 +179,11 @@ export function createSubmitPlayoffPickHandler(
     }
     const request = parseRequest(event.body);
     if (!request) {
-      return {
-        statusCode: 400,
-        headers: JSON_HEADERS,
-        body: JSON.stringify({
-          error: { message: 'Invalid request body' },
-        }),
-      };
+      return errorResponse(
+        400,
+        ErrorCodes.INVALID_REQUEST,
+        'Invalid request body',
+      );
     }
 
     try {

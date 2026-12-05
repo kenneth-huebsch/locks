@@ -1,4 +1,8 @@
-import { applyMissedBurns, playoffStandings, PLAYOFF_ROUNDS } from '../../shared/playoffs.js';
+import {
+  applyMissedBurns,
+  playoffBoardForViewer,
+  PLAYOFF_ROUNDS,
+} from '../../shared/playoffs.js';
 import { LEAGUE_ROSTER } from '../../shared/roster.js';
 import {
   type ApiErrorResponse,
@@ -66,7 +70,8 @@ export function createPlayoffsHandler(
     dependencies.playerIds ?? LEAGUE_ROSTER.map((player) => player.sub);
 
   return async (event) => {
-    if (!getPlayerSub(event)) {
+    const viewerId = getPlayerSub(event);
+    if (!viewerId) {
       const response: ApiErrorResponse = {
         error: {
           code: ErrorCodes.INTERNAL_ERROR,
@@ -90,18 +95,27 @@ export function createPlayoffsHandler(
         dependencies.tableName,
         season,
       );
+      const now = dependencies.clock.now();
       const picks = applyMissedBurns(
         playerIds,
         pool.games,
         pool.picks,
-        dependencies.clock.now(),
+        now,
+      );
+      const board = playoffBoardForViewer(
+        viewerId,
+        playerIds,
+        pool.games,
+        picks,
+        now,
       );
       const body: PlayoffResponse = {
         season,
         status: pool.status,
         games: sortGames(pool.games),
-        picks,
-        standings: playoffStandings(playerIds, picks),
+        picks: board.picks,
+        opponentsPicked: board.opponentsPicked,
+        standings: board.standings,
       };
       return {
         statusCode: 200,

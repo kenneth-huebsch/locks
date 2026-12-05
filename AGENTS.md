@@ -24,17 +24,19 @@ with phase status. Both are authoritative for their scope.
 
 ```
 src/                    React SPA (Vite, TypeScript, Tailwind)
-  components/            UI components (GameCard, WeekView, PicksBoard, ConfirmPickModal)
+  components/            UI components (GameCard, WeekView, PicksBoard, PlayoffView, ConfirmPickModal)
   lib/                  Client utilities (players, time formatting)
   api.ts                API client for Lambda-backed endpoints
   runtime-config.ts     Loads same-origin runtime config from CloudFront
 backend/
-  functions/             Lambda handlers (current-week, submit-pick, sync-odds, grade-games)
-  lib/                  Backend utilities (odds-api-client, espn-scoreboard-client, game-mapper)
+  functions/             Lambda handlers (current-week, submit-pick, playoffs, submit-playoff-pick, sync-odds, grade-games)
+  lib/                  Backend utilities (odds-api-client, espn-scoreboard-client, game-mapper, playoff-sync, playoff-store)
 shared/                  Types and logic shared between frontend and backend
   types.ts              API request/response types, domain models
   teams.ts              NFL team name/abbreviation mappings
   dynamo.ts             DynamoDB key patterns and helpers
+  playoffs.ts           Playoff confidence rules (uniqueness, lock, scoring, burns)
+  records.ts            W-L-P rollups and the regular-season winner
   foundation.ts         Foundation fixture constants
   runtime-config.ts     Runtime config shape shared by build and client
 infrastructure/
@@ -45,7 +47,7 @@ infrastructure/
   test/                 CDK assertion tests (IAM invariants, resource shape)
 scripts/                Deploy, seed, verify, and config scripts
 docs/                    Data model and handoff documents
-.github/workflows/       GitHub Actions OIDC deployment (main → LocksAppStack only)
+.github/workflows/       pull_request.yml checks PRs; deploy.yml ships LocksAppStack from main
 ```
 
 ## Tech Stack
@@ -54,7 +56,7 @@ docs/                    Data model and handoff documents
 - **Backend:** AWS Lambda (Node.js 22), API Gateway HTTP API, DynamoDB
 - **Auth:** Amazon Cognito (invite-only, JWT authorizer on all API routes)
 - **Infra:** AWS CDK in TypeScript, EventBridge Scheduler, SSM Parameter Store
-- **CI:** GitHub Actions with OIDC (deploys only `LocksAppStack` from `main`)
+- **CI:** GitHub Actions. Pull requests to `main` run lint, typecheck, test, build, and synth with no AWS role. A push to `main` deploys only `LocksAppStack` via OIDC.
 - **Testing:** Vitest (unit/integration), CDK assertions (IAM invariants)
 
 ## Live System

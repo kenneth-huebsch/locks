@@ -139,15 +139,30 @@ export interface PlayoffPick {
 export interface PlayoffStanding {
   playerId: string;
   points: number;
+  /**
+   * Unused confidence values. Populated only for the player who requested
+   * the board. Other players get an empty list so their hidden picks
+   * cannot be inferred.
+   */
   remainingValues: number[];
+}
+
+/** Another player has a pick on a game that has not kicked off. No value. */
+export interface PlayoffOpponentPick {
+  playerId: string;
+  gameId: string;
 }
 
 export interface PlayoffResponse {
   season: number;
   status: PlayoffPoolStatus;
   games: PlayoffGame[];
-  /** Stored picks plus missed-game burns that have not been written yet. */
+  /**
+   * The viewer's picks, plus every player's pick on games that have
+   * already kicked off. Pre-kickoff picks by other players are omitted.
+   */
   picks: PlayoffPick[];
+  opponentsPicked: PlayoffOpponentPick[];
   standings: PlayoffStanding[];
 }
 
@@ -284,6 +299,7 @@ export const ErrorCodes = {
   CONFIDENCE_TAKEN: 'CONFIDENCE_TAKEN',
   INVALID_CONFIDENCE: 'INVALID_CONFIDENCE',
   INVALID_TEAM: 'INVALID_TEAM',
+  INVALID_REQUEST: 'INVALID_REQUEST',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
 } as const;
 

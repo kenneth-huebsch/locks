@@ -270,7 +270,9 @@ function postseasonStatus(
   if (!isRecord(status) || !isRecord(status.type)) {
     return 'scheduled';
   }
-  if (status.type.completed === true || status.type.state === 'post') {
+  // `state: post` also covers postponed and cancelled games. Only a
+  // completed final has a score we can grade.
+  if (status.type.completed === true) {
     return 'final';
   }
   if (status.type.state === 'in') {
