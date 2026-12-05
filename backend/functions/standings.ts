@@ -27,6 +27,7 @@ import {
   REGULAR_SEASON_WEEK_COUNT,
 } from '../../shared/records.js';
 import { LEAGUE_ROSTER } from '../../shared/roster.js';
+import { loadPreviewRoster } from '../lib/preview-roster.js';
 import type { PlayoffPick, PlayoffPoolStatus } from '../../shared/types.js';
 import {
   type ApiErrorResponse,
@@ -323,8 +324,16 @@ export function createStandingsHandler(
         season,
         currentWeek,
       );
-      const playerIds =
-        dependencies.playerIds ?? LEAGUE_ROSTER.map((player) => player.sub);
+      const previewRoster = await loadPreviewRoster(
+        dependencies.dynamoClient,
+        dependencies.tableName,
+      );
+      const playerIds = previewRoster
+        ? previewRoster.map((player) => player.sub)
+        : (dependencies.playerIds ?? LEAGUE_ROSTER.map((player) => player.sub));
+      const displayNames = new Map(
+        (previewRoster ?? []).map((player) => [player.sub, player.displayName]),
+      );
       const week18Games =
         currentWeek === REGULAR_SEASON_WEEK_COUNT
           ? await loadWeekGameStatuses(
@@ -373,6 +382,7 @@ export function createStandingsHandler(
       );
       response.players = response.players.map((player) => ({
         ...player,
+        displayName: displayNames.get(player.playerId),
         survivorStatus: survivorStatuses.get(player.playerId) ?? null,
       }));
 

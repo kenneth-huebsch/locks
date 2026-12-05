@@ -9,6 +9,7 @@ import type {
 import { OverallRecord } from './components/OverallRecord';
 import { NotificationPrompt } from './components/NotificationPrompt';
 import { PlayoffView } from './components/PlayoffView';
+import { PreviewClock } from './components/PreviewClock';
 import { PicksBoard } from './components/PicksBoard';
 import { WeekView } from './components/WeekView';
 import { submitPlayoffPick } from './api';
@@ -28,6 +29,7 @@ export interface AppAuth {
 }
 
 interface AppProps {
+  stage?: 'preview';
   auth: AppAuth;
   listWeeks: (accessToken: string) => Promise<WeekSummary[]>;
   loadWeek: (
@@ -90,6 +92,7 @@ function weekDataMatchesSelection(
 }
 
 export function App({
+  stage,
   auth,
   listWeeks,
   loadWeek,
@@ -496,6 +499,15 @@ export function App({
           <p className="mb-8 border-l-4 border-red-700 bg-red-50 p-4 text-red-900">
             {loadError}
           </p>
+        ) : null}
+
+        {stage === 'preview' && auth.accessToken ? (
+          <PreviewClock
+            accessToken={auth.accessToken}
+            onChanged={async () => {
+              await refreshPlayoffs();
+            }}
+          />
         ) : null}
 
         {auth.accessToken ? (

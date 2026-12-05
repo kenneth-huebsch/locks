@@ -24,3 +24,7 @@ new LocksGitHubOidcStack(app, 'LocksGitHubOidcStack', {
 new LocksAppStack(app, 'LocksAppStack', {
   env: TARGET_ENV,
 });
+new LocksAppStack(app, 'LocksPreviewStack', {
+  env: TARGET_ENV,
+  stage: 'preview',
+});

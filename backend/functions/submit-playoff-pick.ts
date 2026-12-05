@@ -7,6 +7,7 @@ import {
   type SubmitPlayoffPickRequest,
   type SubmitPlayoffPickResponse,
 } from '../../shared/types.js';
+import { resolveNow } from '../lib/preview-clock.js';
 import {
   commitPlayoffPick,
   loadPlayerPlayoffPicks,
@@ -44,6 +45,8 @@ interface SubmitPlayoffPickDependencies {
   dynamoClient: PlayoffDocumentClient;
   tableName: string;
   clock: Clock;
+  /** Preview reads a stored instant. Production omits this and uses clock. */
+  resolveNow?: () => Promise<Date>;
   logger?: Pick<Console, 'error'>;
 }
 
@@ -118,6 +121,7 @@ async function burnsForPlayer(
   season: number,
   playerId: string,
   pool: PlayoffPool,
+  now: Date,
 ): Promise<{ pool: PlayoffPool; picks: PlayoffPick[] }> {
   const readMine = () =>
     loadPlayerPlayoffPicks(
@@ -134,7 +138,7 @@ async function burnsForPlayer(
       playerId,
       games: pool.games,
       picks,
-      now: dependencies.clock.now(),
+      now,
     });
 
   try {
@@ -187,6 +191,10 @@ export function createSubmitPlayoffPickHandler(
     }
 
     try {
+      const instant = dependencies.resolveNow
+        ? await dependencies.resolveNow()
+        : dependencies.clock.now();
+      const clock = { now: () => instant };
       const season = await resolvePlayoffSeason(
         dependencies.dynamoClient,
         dependencies.tableName,
@@ -201,6 +209,7 @@ export function createSubmitPlayoffPickHandler(
         season,
         playerId,
         loaded,
+        instant,
       );
       const code = validatePlayoffSubmission({
         status: pool.status,
@@ -209,7 +218,7 @@ export function createSubmitPlayoffPickHandler(
         gameId: request.gameId,
         pickedTeam: request.pickedTeam,
         confidence: request.confidence,
-        now: dependencies.clock.now(),
+        now: clock.now(),
       });
       if (code) {
         const statusCode =
@@ -231,7 +240,7 @@ export function createSubmitPlayoffPickHandler(
         pickedTeam: request.pickedTeam,
         confidence: request.confidence,
         existingPicks: picks,
-        now: dependencies.clock.now(),
+        now: clock.now(),
       });
       const response: SubmitPlayoffPickResponse = { pick };
       return {
@@ -269,10 +278,12 @@ async function getRuntimeHandler(): Promise<
   }
   const { DynamoDBClient } = await import('@aws-sdk/client-dynamodb');
   const { DynamoDBDocumentClient } = await import('@aws-sdk/lib-dynamodb');
+  const dynamoClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
   runtimeHandler = createSubmitPlayoffPickHandler({
-    dynamoClient: DynamoDBDocumentClient.from(new DynamoDBClient({})),
+    dynamoClient,
     tableName,
     clock: { now: () => new Date() },
+    resolveNow: () => resolveNow(dynamoClient, tableName),
   });
   return runtimeHandler;
 }

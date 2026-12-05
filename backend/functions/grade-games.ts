@@ -18,6 +18,7 @@ import {
   type HttpClient,
 } from '../lib/espn-scoreboard-client.js';
 import { syncPlayoffPool } from '../lib/playoff-sync.js';
+import { resolveNow } from '../lib/preview-clock.js';
 import { gradeAgainstTheSpread, gradeStraightUp } from '../../shared/grading.js';
 import { REGULAR_SEASON_WEEK_COUNT } from '../../shared/records.js';
 import {
@@ -793,14 +794,14 @@ async function getRuntimeHandler(): Promise<
     dynamoClient,
     espnClient: createEspnScoreboardClient({ httpClient }),
     tableName,
-    syncPlayoffs: (input) =>
+    syncPlayoffs: async (input) =>
       syncPlayoffPool({
         dynamoClient,
         tableName,
         season: input.season,
         week: input.week,
         weekGames: input.weekGames,
-        now: new Date(),
+        now: await resolveNow(dynamoClient, tableName),
         playerIds: LEAGUE_ROSTER.map((player) => player.sub),
         loadEvents: () => fetchPostseasonEvents(httpClient, input.season),
       }),

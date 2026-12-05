@@ -25,15 +25,22 @@ export interface PlayoffViewProps {
   now?: Date;
 }
 
-function playerName(playerId: string): string {
+function playerName(
+  playerId: string,
+  standings: readonly { playerId: string; displayName?: string }[] = [],
+): string {
   return (
+    standings.find((row) => row.playerId === playerId)?.displayName ??
     LEAGUE_ROSTER.find((player) => player.sub === playerId)?.displayName ??
     'Player'
   );
 }
 
-function namesFor(ids: readonly string[]): string {
-  const names = ids.map(playerName);
+function namesFor(
+  ids: readonly string[],
+  standings: readonly { playerId: string; displayName?: string }[] = [],
+): string {
+  const names = ids.map((id) => playerName(id, standings));
   if (names.length <= 1) {
     return names[0] ?? 'Player';
   }
@@ -84,7 +91,7 @@ export function PlayoffView({
       {seasonWinners.length > 0 ? (
         <p className="mt-4 text-sm font-semibold text-amber-900" role="status">
           Regular-season {seasonWinners.length > 1 ? 'co-leaders' : 'winner'}:{' '}
-          {namesFor(seasonWinners.map((winner) => winner.playerId))} (
+          {namesFor(seasonWinners.map((winner) => winner.playerId), playoff.standings)} (
           {formatPlayerRecord(seasonWinners[0]!.record)})
         </p>
       ) : null}
@@ -101,7 +108,7 @@ export function PlayoffView({
           role="status"
         >
           {leaders.length > 1 ? 'Playoff co-leaders' : 'Playoff winner'}:{' '}
-          {namesFor(leaders)} ({leaderPoints} pts)
+          {namesFor(leaders, playoff.standings)} ({leaderPoints} pts)
         </p>
       ) : null}
 
@@ -111,10 +118,12 @@ export function PlayoffView({
             className="rounded-lg border border-slate-200 bg-white px-4 py-3"
             key={row.playerId}
           >
-            <p className="font-bold text-blue-950">{playerName(row.playerId)}</p>
+            <p className="font-bold text-blue-950">
+              {playerName(row.playerId, playoff.standings)}
+            </p>
             <p
               className="text-2xl font-black tabular-nums text-slate-800"
-              aria-label={`${playerName(row.playerId)} playoff points`}
+              aria-label={`${playerName(row.playerId, playoff.standings)} playoff points`}
             >
               {row.points}
             </p>
@@ -152,6 +161,7 @@ export function PlayoffView({
                     myPick={myPicks.find((pick) => pick.gameId === game.id)}
                     now={now}
                     onSubmit={onSubmit}
+                    names={playoff.standings}
                     opponentsPicked={playoff.opponentsPicked
                       .filter((pick) => pick.gameId === game.id)
                       .map((pick) => pick.playerId)}
@@ -215,6 +225,7 @@ function PlayoffGameCard({
   myPick,
   otherPicks,
   opponentsPicked = [],
+  names = [],
   choices,
   now,
   onSubmit,
@@ -223,6 +234,7 @@ function PlayoffGameCard({
   myPick?: PlayoffPick;
   otherPicks: PlayoffPick[];
   opponentsPicked?: readonly string[];
+  names?: readonly { playerId: string; displayName?: string }[];
   choices: number[];
   now: Date;
   onSubmit: (input: SubmitPlayoffPickRequest) => Promise<void>;
@@ -342,11 +354,11 @@ function PlayoffGameCard({
       {otherPicks.length > 0 || opponentsPicked.length > 0 ? (
         <ul className="mt-4 space-y-1 text-sm text-slate-700">
           {opponentsPicked.map((playerId) => (
-            <li key={playerId}>{playerName(playerId)} has picked</li>
+            <li key={playerId}>{playerName(playerId, names)} has picked</li>
           ))}
           {otherPicks.map((pick) => (
             <li key={pick.playerId}>
-              {playerName(pick.playerId)}:{' '}
+              {playerName(pick.playerId, names)}:{' '}
               {pick.burned
                 ? `missed, burned ${pick.confidence}`
                 : `${pick.pickedTeam} · ${pick.confidence}`}

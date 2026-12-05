@@ -26,6 +26,7 @@ the Odds API, troubleshooting issues, and monitoring system health.
 | Manage Odds API key, spreads schedules, grading | `odds-management.md` |
 | Manual grade / week advance | `odds-management.md` (`invoke-grade-games.ts`, `invoke-advance-week.ts`) |
 | Playoff pool | No seed. The next `grade-games` run after every Week 18 game is final opens it and keeps syncing through the Super Bowl. Do not hand-write `PLAYOFF#` items |
+| Preview stack | `preview.md` — isolated 2025 replay. Foundation deploy once, then the Preview workflow |
 | Create/manage Cognito users | `cognito-users.md` |
 | Debug API, CloudFront, or Lambda issues | `troubleshooting.md` |
 | Check billing, logs, or metrics | `monitoring.md` |

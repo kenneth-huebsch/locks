@@ -80,6 +80,15 @@ export function OverallRecord({ standings }: OverallRecordProps) {
   const standingsByPlayer = new Map(
     standings.players.map((player) => [player.playerId, player]),
   );
+  const previewCards = standings.players.some((player) => player.displayName)
+    ? standings.players.map((player) => ({
+        sub: player.playerId,
+        displayName: player.displayName ?? 'Player',
+        portraitUrl: LEAGUE_ROSTER.find((entry) => entry.sub === player.playerId)
+          ?.portraitUrl,
+      }))
+    : null;
+  const cards = previewCards ?? LEAGUE_ROSTER;
   const winnerIds = new Set(
     standings.regularSeasonComplete
       ? standings.seasonWinners.map((winner) => winner.playerId)
@@ -106,7 +115,7 @@ export function OverallRecord({ standings }: OverallRecordProps) {
       ) : null}
 
       <ul className="mt-8 grid gap-4 sm:grid-cols-3">
-        {LEAGUE_ROSTER.map((player) => {
+        {cards.map((player) => {
           const entry = standingsByPlayer.get(player.sub);
           const record = entry?.season ?? {
             wins: 0,
@@ -125,11 +134,17 @@ export function OverallRecord({ standings }: OverallRecordProps) {
               }`}
               key={player.sub}
             >
-              <img
-                alt={player.displayName}
-                className="aspect-square w-full object-cover"
-                src={player.portraitUrl}
-              />
+              {player.portraitUrl ? (
+                <img
+                  alt={player.displayName}
+                  className="aspect-square w-full object-cover"
+                  src={player.portraitUrl}
+                />
+              ) : (
+                <div className="grid aspect-square w-full place-items-center bg-blue-950 text-4xl font-black text-white">
+                  {player.displayName.slice(0, 1).toUpperCase()}
+                </div>
+              )}
               <div className="px-4 py-3 text-center">
                 <h3 className="font-bold text-blue-950">{player.displayName}</h3>
                 {isWinner ? (

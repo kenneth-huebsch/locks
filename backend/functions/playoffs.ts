@@ -10,6 +10,8 @@ import {
   type PlayoffGame,
   type PlayoffResponse,
 } from '../../shared/types.js';
+import { resolveNow } from '../lib/preview-clock.js';
+import { loadPreviewRoster } from '../lib/preview-roster.js';
 import {
   loadPlayoffPool,
   resolvePlayoffSeason,
@@ -41,6 +43,7 @@ interface PlayoffsDependencies {
   tableName: string;
   clock: Clock;
   playerIds?: readonly string[];
+  resolveNow?: () => Promise<Date>;
   logger?: Pick<Console, 'error'>;
 }
 
@@ -95,20 +98,36 @@ export function createPlayoffsHandler(
         dependencies.tableName,
         season,
       );
-      const now = dependencies.clock.now();
+      const now = dependencies.resolveNow
+        ? await dependencies.resolveNow()
+        : dependencies.clock.now();
+      const previewRoster = await loadPreviewRoster(
+        dependencies.dynamoClient,
+        dependencies.tableName,
+      );
+      const ids = previewRoster
+        ? previewRoster.map((player) => player.sub)
+        : playerIds;
       const picks = applyMissedBurns(
-        playerIds,
+        ids,
         pool.games,
         pool.picks,
         now,
       );
       const board = playoffBoardForViewer(
         viewerId,
-        playerIds,
+        ids,
         pool.games,
         picks,
         now,
       );
+      const names = new Map(
+        (previewRoster ?? []).map((player) => [player.sub, player.displayName]),
+      );
+      board.standings = board.standings.map((row) => ({
+        ...row,
+        displayName: names.get(row.playerId),
+      }));
       const body: PlayoffResponse = {
         season,
         status: pool.status,
@@ -155,10 +174,12 @@ async function getRuntimeHandler(): Promise<
   }
   const { DynamoDBClient } = await import('@aws-sdk/client-dynamodb');
   const { DynamoDBDocumentClient } = await import('@aws-sdk/lib-dynamodb');
+  const dynamoClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
   runtimeHandler = createPlayoffsHandler({
-    dynamoClient: DynamoDBDocumentClient.from(new DynamoDBClient({})),
+    dynamoClient,
     tableName,
     clock: { now: () => new Date() },
+    resolveNow: () => resolveNow(dynamoClient, tableName),
   });
   return runtimeHandler;
 }

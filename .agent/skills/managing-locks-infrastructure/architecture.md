@@ -121,6 +121,11 @@ The boundary includes scoped `lambda:InvokeFunction` on `LocksAppStack-*` so Eve
   `TransactWriteItems` on `locks` so it can create playoff games and burned
   confidence values. The score schedule is unchanged; playoff sync runs inside
   those same grade-games invocations.
+- Preview is a separate stack, `LocksPreviewStack`, with its own deploy role,
+  execution role, and runtime boundary. Those identities are created by
+  `LocksGitHubOidcStack` and cannot read or write the production table,
+  bucket, or `LocksAppStack`. GitHub can assume the preview role only from
+  the `preview` environment. See `.agent/skills/operating-locks/preview.md`.
 
 The SSM parameter value is not created in Phase 1.
 

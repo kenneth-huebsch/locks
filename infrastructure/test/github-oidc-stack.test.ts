@@ -13,6 +13,30 @@ describe('LocksGitHubOidcStack', () => {
     }),
   );
 
+  it('trusts the preview GitHub environment without granting the production table', () => {
+    template.hasResourceProperties('AWS::IAM::Role', {
+      RoleName: 'LocksPreviewGitHubRole',
+      AssumeRolePolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Condition: {
+              StringEquals: {
+                'token.actions.githubusercontent.com:sub':
+                  'repo:kenneth-huebsch@25780362/locks@1317783805:environment:preview',
+              },
+            },
+          }),
+        ]),
+      },
+    });
+    const json = JSON.stringify(template.toJSON());
+    expect(json).toContain('table/locks-preview');
+    expect(json).toContain('stack/LocksPreviewStack/*');
+    expect(json).toContain(
+      'repo:kenneth-huebsch@25780362/locks@1317783805:ref:refs/heads/main',
+    );
+  });
+
   it('restricts GitHub trust to the locks main branch', () => {
     template.hasResourceProperties('Custom::AWSCDKOpenIdConnectProvider', {
       Url: 'https://token.actions.githubusercontent.com',
@@ -219,8 +243,12 @@ describe('LocksGitHubOidcStack', () => {
     expect(wildcardActions).toEqual([
       'acm:RequestCertificate',
       'cloudfront:CreateDistribution',
+      'cloudfront:CreateDistribution',
+      'cloudfront:CreateFunction',
       'cloudfront:CreateFunction',
       'cloudfront:CreateOriginAccessControl',
+      'cloudfront:CreateOriginAccessControl',
+      'cognito-idp:CreateUserPool',
       'cognito-idp:CreateUserPool',
       // Account-scoped list APIs used by coding-agent live verification.
       'lambda:ListFunctions',
@@ -241,6 +269,9 @@ describe('LocksGitHubOidcStack', () => {
       'LocksCdkExecutionPolicy',
       'LocksCdkIamExecutionPolicy',
       'LocksCodingAgentReadPolicy',
+      'LocksPreviewCloudFormationExecutionPolicy',
+      'LocksPreviewIamExecutionPolicy',
+      'LocksPreviewRuntimeBoundary',
     ]);
     const resourcesByName = Object.fromEntries(
       Object.values(resources).map((resource) => [

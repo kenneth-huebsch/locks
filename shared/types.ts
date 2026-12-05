@@ -71,6 +71,8 @@ export interface PlayerWeekStandings {
 
 export interface PlayerStandings {
   playerId: string;
+  /** Set for preview roster players who are not in the built-in league list. */
+  displayName?: string;
   season: WinLossTie;
   weeks: PlayerWeekStandings[];
   /** Survivor challenge status for this season; null if not configured. */
@@ -138,6 +140,7 @@ export interface PlayoffPick {
 
 export interface PlayoffStanding {
   playerId: string;
+  displayName?: string;
   points: number;
   /**
    * Unused confidence values. Populated only for the player who requested

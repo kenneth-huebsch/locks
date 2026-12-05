@@ -70,6 +70,7 @@ function AuthenticatedApp({ config }: { config: RuntimeConfig }) {
         signinSilent: auth.signinSilent,
         logout,
       }}
+      stage={config.stage}
       loadStandings={loadStandingsForConfig}
       loadPlayoffs={loadPlayoffsForConfig}
       loadPushVapidKey={loadPushVapidKeyForConfig}
