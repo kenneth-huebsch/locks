@@ -2,6 +2,7 @@ import { App } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import {
   LocksGitHubOidcStack,
+  LocksPreviewIdentityStack,
   TARGET_ENV,
 } from '../lib/github-oidc-stack.js';
 
@@ -13,28 +14,101 @@ describe('LocksGitHubOidcStack', () => {
     }),
   );
 
-  it('trusts the preview GitHub environment without granting the production table', () => {
-    template.hasResourceProperties('AWS::IAM::Role', {
-      RoleName: 'LocksPreviewGitHubRole',
-      AssumeRolePolicyDocument: {
-        Statement: Match.arrayWith([
-          Match.objectLike({
-            Condition: {
-              StringEquals: {
-                'token.actions.githubusercontent.com:sub':
-                  'repo:kenneth-huebsch@25780362/locks@1317783805:environment:preview',
-              },
-            },
-          }),
-        ]),
+  it('grants the bootstrap role preview identity permissions without creating those identities', () => {
+    const statements = managedPolicyStatements(template).LocksCdkIamExecutionPolicy;
+    const roles = statements.find(({ Sid }) => Sid === 'Roles');
+    const inline = statements.find(({ Sid }) => Sid === 'InlineRolePolicies');
+    const policies = statements.find(({ Sid }) => Sid === 'Policies');
+    const attach = statements.find(
+      ({ Sid }) => Sid === 'AttachPreviewExecutionPolicies',
+    );
+    expect(roles).toBeDefined();
+    expect(inline).toBeDefined();
+    expect(policies).toBeDefined();
+    expect(attach).toBeDefined();
+    if (!roles || !inline || !policies || !attach) {
+      return;
+    }
+    const previewRoles = [
+      'arn:aws:iam::580956784928:role/LocksPreviewGitHubRole',
+      'arn:aws:iam::580956784928:role/LocksPreviewDeployRole',
+      'arn:aws:iam::580956784928:role/LocksPreviewCloudFormationExecutionRole',
+    ];
+    const previewPolicies = [
+      'arn:aws:iam::580956784928:policy/LocksPreviewRuntimeBoundary',
+      'arn:aws:iam::580956784928:policy/LocksPreviewCloudFormationExecutionPolicy',
+      'arn:aws:iam::580956784928:policy/LocksPreviewIamExecutionPolicy',
+    ];
+
+    expect(toArray(roles.Action).sort()).toEqual([
+      'iam:CreateRole',
+      'iam:DeleteRole',
+      'iam:GetRole',
+      'iam:ListAttachedRolePolicies',
+      'iam:ListRolePolicies',
+      'iam:TagRole',
+      'iam:UntagRole',
+      'iam:UpdateAssumeRolePolicy',
+    ]);
+    expect(toArray(roles.Resource)).toEqual(
+      expect.arrayContaining(previewRoles),
+    );
+    expect(toArray(inline.Action).sort()).toEqual([
+      'iam:DeleteRolePolicy',
+      'iam:GetRolePolicy',
+      'iam:PutRolePolicy',
+    ]);
+    expect(toArray(inline.Resource)).toEqual(
+      expect.arrayContaining(previewRoles.slice(0, 2)),
+    );
+    expect(toArray(inline.Resource)).not.toContain(previewRoles[2]);
+    expect(toArray(policies.Action)).toEqual(
+      expect.arrayContaining([
+        'iam:CreatePolicy',
+        'iam:CreatePolicyVersion',
+        'iam:DeletePolicy',
+        'iam:DeletePolicyVersion',
+        'iam:GetPolicy',
+        'iam:GetPolicyVersion',
+        'iam:ListPolicyVersions',
+        'iam:SetDefaultPolicyVersion',
+        'iam:TagPolicy',
+        'iam:UntagPolicy',
+      ]),
+    );
+    expect(toArray(policies.Resource)).toEqual(
+      expect.arrayContaining(previewPolicies),
+    );
+    expect(attach).toMatchObject({
+      Action: ['iam:AttachRolePolicy', 'iam:DetachRolePolicy'],
+      Resource: previewRoles[2],
+      Condition: {
+        StringEquals: {
+          'iam:PolicyARN': previewPolicies.slice(1),
+        },
       },
     });
-    const json = JSON.stringify(template.toJSON());
-    expect(json).toContain('table/locks-preview');
-    expect(json).toContain('stack/LocksPreviewStack/*');
-    expect(json).toContain(
-      'repo:kenneth-huebsch@25780362/locks@1317783805:ref:refs/heads/main',
-    );
+
+    const roleNames = Object.values(
+      template.findResources('AWS::IAM::Role'),
+    ).map((role) => role.Properties.RoleName);
+    const policyNames = Object.values(
+      template.findResources('AWS::IAM::ManagedPolicy'),
+    ).map((policy) => policy.Properties.ManagedPolicyName);
+    for (const name of [
+      'LocksPreviewGitHubRole',
+      'LocksPreviewDeployRole',
+      'LocksPreviewCloudFormationExecutionRole',
+    ]) {
+      expect(roleNames).not.toContain(name);
+    }
+    for (const name of [
+      'LocksPreviewRuntimeBoundary',
+      'LocksPreviewCloudFormationExecutionPolicy',
+      'LocksPreviewIamExecutionPolicy',
+    ]) {
+      expect(policyNames).not.toContain(name);
+    }
   });
 
   it('restricts GitHub trust to the locks main branch', () => {
@@ -243,12 +317,8 @@ describe('LocksGitHubOidcStack', () => {
     expect(wildcardActions).toEqual([
       'acm:RequestCertificate',
       'cloudfront:CreateDistribution',
-      'cloudfront:CreateDistribution',
-      'cloudfront:CreateFunction',
       'cloudfront:CreateFunction',
       'cloudfront:CreateOriginAccessControl',
-      'cloudfront:CreateOriginAccessControl',
-      'cognito-idp:CreateUserPool',
       'cognito-idp:CreateUserPool',
       // Account-scoped list APIs used by coding-agent live verification.
       'lambda:ListFunctions',
@@ -269,9 +339,6 @@ describe('LocksGitHubOidcStack', () => {
       'LocksCdkExecutionPolicy',
       'LocksCdkIamExecutionPolicy',
       'LocksCodingAgentReadPolicy',
-      'LocksPreviewCloudFormationExecutionPolicy',
-      'LocksPreviewIamExecutionPolicy',
-      'LocksPreviewRuntimeBoundary',
     ]);
     const resourcesByName = Object.fromEntries(
       Object.values(resources).map((resource) => [
@@ -821,6 +888,66 @@ describe('LocksGitHubOidcStack', () => {
     template.hasOutput('CodingAgentReadPolicyArn', {});
   });
 
+});
+
+describe('LocksPreviewIdentityStack', () => {
+  const app = new App();
+  const oidc = new LocksGitHubOidcStack(app, 'LocksGitHubOidcStack', {
+    env: TARGET_ENV,
+  });
+  const previewIdentity = new LocksPreviewIdentityStack(
+    app,
+    'LocksPreviewIdentityStack',
+    {
+      env: TARGET_ENV,
+      gitHubProvider: oidc.gitHubProvider,
+    },
+  );
+  previewIdentity.addStackDependency(oidc);
+  const template = Template.fromStack(previewIdentity);
+
+  it('follows the OIDC stack so the execution policy update finishes first', () => {
+    expect(
+      previewIdentity.dependencies.map((dependency) => dependency.stackName),
+    ).toContain('LocksGitHubOidcStack');
+  });
+
+  it('trusts the preview GitHub environment without granting the production table', () => {
+    template.hasResourceProperties('AWS::IAM::Role', {
+      RoleName: 'LocksPreviewGitHubRole',
+      AssumeRolePolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Condition: {
+              StringEquals: {
+                'token.actions.githubusercontent.com:sub':
+                  'repo:kenneth-huebsch@25780362/locks@1317783805:environment:preview',
+              },
+            },
+          }),
+        ]),
+      },
+    });
+    const json = JSON.stringify(template.toJSON());
+    expect(json).toContain('table/locks-preview');
+    expect(json).toContain('stack/LocksPreviewStack/*');
+    expect(json).not.toContain('table/locks"');
+    expect(json).not.toContain('table/locks/');
+  });
+
+  it('keeps the preview policies within the IAM size limit', () => {
+    const policies = managedPolicyStatements(template);
+    expect(Object.keys(policies).sort()).toEqual([
+      'LocksPreviewCloudFormationExecutionPolicy',
+      'LocksPreviewIamExecutionPolicy',
+      'LocksPreviewRuntimeBoundary',
+    ]);
+    for (const statements of Object.values(policies)) {
+      expect(
+        JSON.stringify({ Version: '2012-10-17', Statement: statements }).length,
+      ).toBeLessThanOrEqual(5_500);
+    }
+  });
 });
 
 interface PolicyStatementDocument {

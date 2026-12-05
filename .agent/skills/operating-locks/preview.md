@@ -5,13 +5,16 @@ production table, bucket, user pool, API, or domain.
 
 ## Before the first preview deploy
 
-The production GitHub deploy role cannot create `LocksPreviewStack`. The
-foundation stack must be updated once, from an operator machine with permission
-to deploy `LocksGitHubOidcStack` (not from GitHub Actions):
+The production GitHub deploy role cannot create `LocksPreviewStack`. Foundation
+IAM has to be updated once, from an operator machine, not from GitHub Actions.
 
-```bash
-AWS_PROFILE=coding-agent npm run deploy:oidc
-```
+`npm run deploy:oidc` does that in one command. It updates `LocksGitHubOidcStack`
+first, which is the change that lets the bootstrap CloudFormation role
+(`cdk-hnb659fds-cfn-exec-role-580956784928-us-east-1`) create the preview
+roles and policies. It then waits 60 seconds, because IAM is eventually
+consistent, and only then deploys `LocksPreviewIdentityStack`. Creating those
+roles in the same stack update as the policy change fails with `AccessDenied`
+and can leave the roles behind.
 
 That adds preview-only roles, a preview permissions boundary, and trust for the
 GitHub environment named `preview`. It does not change the production role's
@@ -20,6 +23,91 @@ main-branch trust or the production table policy.
 Create the GitHub environment `preview` on `kenneth-huebsch/locks` if it does
 not exist (Settings → Environments). No secrets are required. The workflow's
 OIDC subject is `environment:preview`, not a branch name.
+
+### Clean up the failed 32b62b1 deploy first
+
+The failed update rolled back to `UPDATE_ROLLBACK_COMPLETE`.
+`LocksPreviewRuntimeBoundary` was deleted. `LocksPreviewGitHubRole` and
+`LocksPreviewCloudFormationExecutionRole` may still exist outside the stack,
+and `LocksPreviewDeployRole` may too. Delete any of those that are still
+present before re-running. Use the same admin profile that ran the failed
+deploy. Change `$AwsProfile` if that profile has a different name.
+
+```powershell
+$AwsProfile = "kenneth.huebsch@gmail.com"
+$Account = aws sts get-caller-identity --profile $AwsProfile --query Account --output text
+if ($Account -ne "580956784928") { throw "Wrong AWS account: $Account" }
+
+function ConvertTo-AwsTextList([string]$Text) {
+  if ([string]::IsNullOrWhiteSpace($Text) -or $Text.Trim() -eq "None") { return @() }
+  return @($Text -split "\s+" | Where-Object { $_ -and $_ -ne "None" })
+}
+
+$RoleNames = @(
+  "LocksPreviewGitHubRole",
+  "LocksPreviewCloudFormationExecutionRole",
+  "LocksPreviewDeployRole"
+)
+foreach ($RoleName in $RoleNames) {
+  aws iam get-role --role-name $RoleName --profile $AwsProfile | Out-Null
+  if ($LASTEXITCODE -ne 0) {
+    Write-Host "$RoleName is absent"
+    continue
+  }
+  Write-Host "Deleting $RoleName"
+  $Attached = aws iam list-attached-role-policies --role-name $RoleName --profile $AwsProfile --query "AttachedPolicies[].PolicyArn" --output text
+  foreach ($PolicyArn in (ConvertTo-AwsTextList $Attached)) {
+    aws iam detach-role-policy --role-name $RoleName --policy-arn $PolicyArn --profile $AwsProfile
+  }
+  $Inline = aws iam list-role-policies --role-name $RoleName --profile $AwsProfile --query "PolicyNames[]" --output text
+  foreach ($PolicyName in (ConvertTo-AwsTextList $Inline)) {
+    aws iam delete-role-policy --role-name $RoleName --policy-name $PolicyName --profile $AwsProfile
+  }
+  aws iam delete-role --role-name $RoleName --profile $AwsProfile
+}
+
+$PolicyNames = @(
+  "LocksPreviewRuntimeBoundary",
+  "LocksPreviewCloudFormationExecutionPolicy",
+  "LocksPreviewIamExecutionPolicy"
+)
+foreach ($PolicyName in $PolicyNames) {
+  $PolicyArn = "arn:aws:iam::${Account}:policy/$PolicyName"
+  aws iam get-policy --policy-arn $PolicyArn --profile $AwsProfile | Out-Null
+  if ($LASTEXITCODE -ne 0) {
+    Write-Host "$PolicyName is absent"
+    continue
+  }
+  $AttachedRoles = aws iam list-entities-for-policy --policy-arn $PolicyArn --profile $AwsProfile --query "PolicyRoles[].RoleName" --output text
+  foreach ($RoleName in (ConvertTo-AwsTextList $AttachedRoles)) {
+    aws iam detach-role-policy --role-name $RoleName --policy-arn $PolicyArn --profile $AwsProfile
+  }
+  $Versions = aws iam list-policy-versions --policy-arn $PolicyArn --profile $AwsProfile --query "Versions[?IsDefaultVersion==``false``].VersionId" --output text
+  foreach ($VersionId in (ConvertTo-AwsTextList $Versions)) {
+    aws iam delete-policy-version --policy-arn $PolicyArn --version-id $VersionId --profile $AwsProfile
+  }
+  aws iam delete-policy --policy-arn $PolicyArn --profile $AwsProfile
+  Write-Host "Deleted $PolicyName"
+}
+```
+
+### Re-run
+
+From this branch, after the cleanup, with the same admin profile:
+
+```powershell
+$AwsProfile = "kenneth.huebsch@gmail.com"
+$Account = aws sts get-caller-identity --profile $AwsProfile --query Account --output text
+if ($Account -ne "580956784928") { throw "Wrong AWS account: $Account" }
+$env:AWS_PROFILE = $AwsProfile
+$env:AWS_REGION = "us-east-1"
+$env:AWS_DEFAULT_REGION = "us-east-1"
+npm run deploy:oidc
+```
+
+`deploy:oidc` is the only command to run. It deploys `LocksGitHubOidcStack`,
+waits 60 seconds, then deploys `LocksPreviewIdentityStack`. Do not deploy the
+two stacks in one `cdk deploy` command. That skips the wait.
 
 ## Deploy
 

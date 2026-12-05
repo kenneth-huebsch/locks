@@ -9,7 +9,7 @@ describe('deployment commands', () => {
     };
 
     expect(packageJson.scripts['deploy:oidc']).toBe(
-      'cdk --app "npx tsx infrastructure/bin/locks.ts" deploy LocksGitHubOidcStack --require-approval never',
+      'tsx scripts/deploy-oidc.ts',
     );
     expect(packageJson.scripts['deploy:infrastructure']).toBe(
       'cdk --app "npx tsx infrastructure/bin/locks.ts" deploy LocksAppStack --require-approval never',
@@ -18,8 +18,24 @@ describe('deployment commands', () => {
       'cdk --app "npx tsx infrastructure/bin/locks.ts" destroy LocksAppStack --force',
     );
     expect(packageJson.scripts['destroy:oidc']).toBe(
-      'cdk --app "npx tsx infrastructure/bin/locks.ts" destroy LocksGitHubOidcStack --force',
+      'tsx scripts/destroy-oidc.ts',
     );
+  });
+
+  it('updates the bootstrap execution policy before it creates preview identities', async () => {
+    const script = await readFile('scripts/deploy-oidc.ts', 'utf8');
+    const body = script.slice(script.indexOf('await assertTargetAccount()'));
+    const oidc = body.indexOf("deployExclusively('LocksGitHubOidcStack')");
+    const wait = body.indexOf('await delay(IAM_PROPAGATION_WAIT_MS)');
+    const preview = body.indexOf(
+      "deployExclusively('LocksPreviewIdentityStack')",
+    );
+
+    expect(script).toContain('export const IAM_PROPAGATION_WAIT_MS = 60_000');
+    expect(script).toContain("'--exclusively'");
+    expect(oidc).toBeGreaterThan(-1);
+    expect(wait).toBeGreaterThan(oidc);
+    expect(preview).toBeGreaterThan(wait);
   });
 
   it('uses the app-only dedicated deployment command in CI', async () => {

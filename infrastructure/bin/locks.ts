@@ -2,6 +2,7 @@
 import { App } from 'aws-cdk-lib';
 import {
   LocksGitHubOidcStack,
+  LocksPreviewIdentityStack,
   TARGET_ACCOUNT,
   TARGET_ENV,
   TARGET_REGION,
@@ -18,9 +19,18 @@ if (
 }
 
 const app = new App();
-new LocksGitHubOidcStack(app, 'LocksGitHubOidcStack', {
+const oidcStack = new LocksGitHubOidcStack(app, 'LocksGitHubOidcStack', {
   env: TARGET_ENV,
 });
+const previewIdentityStack = new LocksPreviewIdentityStack(
+  app,
+  'LocksPreviewIdentityStack',
+  {
+    env: TARGET_ENV,
+    gitHubProvider: oidcStack.gitHubProvider,
+  },
+);
+previewIdentityStack.addStackDependency(oidcStack);
 new LocksAppStack(app, 'LocksAppStack', {
   env: TARGET_ENV,
 });
