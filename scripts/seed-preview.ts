@@ -1,6 +1,8 @@
 import {
   AdminCreateUserCommand,
+  AdminGetUserCommand,
   CognitoIdentityProviderClient,
+  UsernameExistsException,
   UpdateUserPoolClientCommand,
 } from '@aws-sdk/client-cognito-identity-provider';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
@@ -50,6 +52,53 @@ function emailsFromEnv(): string[] {
   return emails;
 }
 
+async function inviteOrLoadPreviewUser(
+  cognito: CognitoIdentityProviderClient,
+  userPoolId: string,
+  email: string,
+): Promise<string> {
+  let sub: string | undefined;
+  try {
+    const created = await cognito.send(
+      new AdminCreateUserCommand({
+        UserPoolId: userPoolId,
+        Username: email,
+        DesiredDeliveryMediums: ['EMAIL'],
+        UserAttributes: [
+          { Name: 'email', Value: email },
+          { Name: 'email_verified', Value: 'true' },
+        ],
+      }),
+    );
+    sub = created.User?.Attributes?.find(
+      (attribute) => attribute.Name === 'sub',
+    )?.Value;
+    if (sub) {
+      console.log(`Invited preview user ${email}`);
+    }
+  } catch (error) {
+    if (!(error instanceof UsernameExistsException)) {
+      throw error;
+    }
+    const existing = await cognito.send(
+      new AdminGetUserCommand({
+        UserPoolId: userPoolId,
+        Username: email,
+      }),
+    );
+    sub = existing.UserAttributes?.find(
+      (attribute) => attribute.Name === 'sub',
+    )?.Value;
+    if (sub) {
+      console.log(`Preview user ${email} already exists`);
+    }
+  }
+  if (!sub) {
+    throw new Error('Cognito did not return a subject for a preview user');
+  }
+  return sub;
+}
+
 function displayName(email: string): string {
   const local = email.split('@')[0] ?? 'Player';
   return `${local} (preview)`;
@@ -92,25 +141,8 @@ async function main(): Promise<void> {
   );
   const players: { sub: string; email: string; displayName: string }[] = [];
   for (const email of emails) {
-    const created = await cognito.send(
-      new AdminCreateUserCommand({
-        UserPoolId: userPoolId,
-        Username: email,
-        DesiredDeliveryMediums: ['EMAIL'],
-        UserAttributes: [
-          { Name: 'email', Value: email },
-          { Name: 'email_verified', Value: 'true' },
-        ],
-      }),
-    );
-    const sub = created.User?.Attributes?.find(
-      (attribute: { Name?: string; Value?: string }) => attribute.Name === 'sub',
-    )?.Value;
-    if (!sub) {
-      throw new Error('Cognito did not return a subject for an invited user');
-    }
+    const sub = await inviteOrLoadPreviewUser(cognito, userPoolId, email);
     players.push({ sub, email, displayName: displayName(email) });
-    console.log(`Invited preview user ${email}`);
   }
 
   const now = new Date().toISOString();
