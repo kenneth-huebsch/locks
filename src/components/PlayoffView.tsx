@@ -395,15 +395,30 @@ function PlayoffGameCard({
               ))}
             </select>
           </label>
-          <button
-            className="rounded bg-blue-950 px-4 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
-            disabled={
-              saving || team.length === 0 || confidence.length === 0 || unchanged
-            }
-            type="submit"
-          >
-            {myPick && !myPick.burned ? 'Update pick' : 'Save pick'}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              className="rounded bg-blue-950 px-4 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
+              disabled={
+                saving || team.length === 0 || confidence.length === 0 || unchanged
+              }
+              type="submit"
+            >
+              {myPick && !myPick.burned ? 'Update pick' : 'Save pick'}
+            </button>
+            {savedTeam.length > 0 && !unchanged ? (
+              <button
+                className="rounded border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-blue-950"
+                onClick={() => {
+                  setTeam(savedTeam);
+                  setConfidence(savedConfidence);
+                  setError(undefined);
+                }}
+                type="button"
+              >
+                Discard
+              </button>
+            ) : null}
+          </div>
           {error ? <p className="text-sm text-red-800">{error}</p> : null}
         </form>
       )}

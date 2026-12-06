@@ -79,6 +79,7 @@ describe('PlayoffView', () => {
       pickedTeam: 'Buffalo Bills',
       confidence: 13,
     });
+    expect(screen.queryByRole('button', { name: 'Discard' })).not.toBeInTheDocument();
   });
 
   it('shows a burned miss and strikes that value', () => {
@@ -254,20 +255,26 @@ describe('PlayoffView', () => {
 
     const update = screen.getByRole('button', { name: 'Update pick' });
     expect(update).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Discard' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'JAX' }));
     expect(update).toBeEnabled();
-    await user.click(screen.getByRole('button', { name: 'BUF' }));
+    await user.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.getByRole('button', { name: 'BUF' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     expect(update).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Discard' })).not.toBeInTheDocument();
     await user.selectOptions(
       screen.getByLabelText('Confidence for BUF at JAX'),
       '12',
     );
     expect(update).toBeEnabled();
-    await user.selectOptions(
-      screen.getByLabelText('Confidence for BUF at JAX'),
-      '13',
-    );
+    expect(screen.getByRole('button', { name: 'Discard' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.getByLabelText('Confidence for BUF at JAX')).toHaveValue('13');
     expect(update).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Discard' })).not.toBeInTheDocument();
     expect(onSubmit).not.toHaveBeenCalled();
   });
 

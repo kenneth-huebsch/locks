@@ -178,7 +178,9 @@ Once a game is scored (final, with a score, and four hours past kickoff), a
 correct pick is green, an incorrect pick is red, and a burned value uses a
 dashed red zero treatment. Other players' revealed picks use the same
 colors. The app has one light theme. An unchanged saved pick keeps Update
-pick disabled until the team or the value on that card actually changes.
+pick gray until the team or the value on that card actually changes. Discard
+sits next to Update pick only while the card differs from the saved pick,
+and it restores those saved values in the browser without calling the API.
 
 The status line always shows the stored preview time, including after Grade
 now and a reload. It says the clock uses real time only when no preview time
