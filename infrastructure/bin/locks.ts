@@ -9,12 +9,11 @@ import {
 } from '../lib/github-oidc-stack.js';
 import { LocksAppStack } from '../lib/locks-app-stack.js';
 
-if (
-  process.env.CDK_DEFAULT_ACCOUNT !== TARGET_ACCOUNT ||
-  process.env.CDK_DEFAULT_REGION !== TARGET_REGION
-) {
+const account = process.env.CDK_DEFAULT_ACCOUNT ?? '';
+const region = process.env.CDK_DEFAULT_REGION ?? '';
+if (account !== TARGET_ACCOUNT || region !== TARGET_REGION) {
   throw new Error(
-    `Refusing to synthesize: expected AWS account ${TARGET_ACCOUNT} in ${TARGET_REGION}`,
+    `Refusing to synthesize: expected AWS account ${TARGET_ACCOUNT} in ${TARGET_REGION}, received account "${account}" in "${region}"`,
   );
 }
 
