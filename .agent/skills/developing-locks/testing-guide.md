@@ -27,8 +27,8 @@ Every source file has a co-located `.test.ts`:
 | Layer | Location | What to Test |
 |---|---|---|
 | Shared | `shared/*.test.ts` | Type behavior, key patterns, team mappings |
-| Backend lib | `backend/lib/*.test.ts` | Odds API client, ESPN scoreboard client, game mapper |
-| Backend functions | `backend/functions/*.test.ts` | Handler logic with mocked DynamoDB |
+| Backend lib | `backend/lib/*.test.ts` | Odds API client, ESPN scoreboard client, game mapper, playoff sync and burns |
+| Backend functions | `backend/functions/*.test.ts` | Handler logic with mocked DynamoDB, including playoff submit races |
 | Frontend | `src/**/*.test.tsx` | Component rendering, user interactions, API mock |
 | Scripts | `scripts/*.test.ts` | Deploy config, runtime config, npm command helpers |
 
@@ -103,7 +103,8 @@ const mockEvent = {
 
 - **Shared types:** Not directly — test via consumers
 - **DynamoDB helpers:** Key construction correctness, edge cases
-- **Lambda handlers:** Happy path, error cases (not found, unauthorized, validation), DynamoDB mock
+- **Lambda handlers:** Happy path, error cases (not found, unauthorized, validation), DynamoDB mock. Playoff submits also cover the claim transaction, a lost race on the same game, and a burn that already exists.
+- **Pull requests:** `.github/workflows/pull_request.yml` runs `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, and `scripts/synth.sh` on PRs to `main`. It does not assume an AWS role and does not deploy. `deploy.yml` remains the `main` production path.
 - **CDK:** Resource existence, IAM invariants, no wildcard resources, authorizer on routes
-- **Frontend components:** Rendering with props, user interactions, loading/error states
+- **Frontend components:** Rendering with props, user interactions, loading/error states. Playoff view covers Update pick and Discard, round order, and scored labels (`Name · Abbr · value`, one green and one red, burn text `Name · Missed · value` with the result only in the accessible name)
 - **Scripts:** Config generation, deployment order, npm command helpers

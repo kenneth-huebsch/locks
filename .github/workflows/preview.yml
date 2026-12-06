@@ -1,0 +1,136 @@
+# Triggered from a same-repo pull request. workflow_dispatch is not used:
+# GitHub only shows that button for workflow files that already exist on the
+# default branch, and merging this file to main would ship the app.
+name: Preview
+
+on:
+  pull_request:
+    types: [labeled, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    if: |
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.fork == false &&
+      contains(github.event.pull_request.labels.*.name, 'preview')
+    runs-on: ubuntu-latest
+    environment: preview
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Refuse forks
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" != "pull_request" ]; then
+            echo "Preview only runs from a same-repo pull request." >&2
+            exit 1
+          fi
+          if [ "${HEAD_REPO}" != "${GITHUB_REPOSITORY}" ]; then
+            echo "Refusing to deploy from ${HEAD_REPO}." >&2
+            exit 1
+          fi
+      - name: Read preview.config.json
+        id: config
+        run: |
+          set -euo pipefail
+          action="$(jq -er '.action' preview.config.json)"
+          case "${action}" in
+            deploy|destroy) ;;
+            *)
+              echo "preview.config.json action must be deploy or destroy" >&2
+              exit 1
+              ;;
+          esac
+          emails="$(jq -er '.emails | join(",")' preview.config.json)"
+          if [ "${action}" = "deploy" ] && [ -z "${emails}" ]; then
+            echo "Add at least one email to preview.config.json, push, then add the preview label." >&2
+            exit 1
+          fi
+          echo "action=${action}" >> "${GITHUB_OUTPUT}"
+          echo "emails=${emails}" >> "${GITHUB_OUTPUT}"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          aws-region: us-east-1
+          role-to-assume: arn:aws:iam::580956784928:role/LocksPreviewGitHubRole
+          role-session-name: locks-preview
+      - name: Assert target AWS account
+        shell: bash
+        run: |
+          set -euo pipefail
+          account="$(aws sts get-caller-identity --query Account --output text)"
+          test "$account" = "580956784928"
+      - run: npm ci
+      - name: Delete a preview stack that cannot be updated
+        if: steps.config.outputs.action == 'deploy'
+        run: |
+          set -euo pipefail
+          status="$(aws cloudformation describe-stacks --stack-name LocksPreviewStack --query 'Stacks[0].StackStatus' --output text 2>/dev/null || true)"
+          case "${status}" in
+            ROLLBACK_COMPLETE|ROLLBACK_FAILED|DELETE_FAILED)
+              echo "Deleting LocksPreviewStack (${status}) before deploy"
+              creds="$(aws sts assume-role --role-arn arn:aws:iam::580956784928:role/LocksPreviewDeployRole --role-session-name preview-stack-cleanup --query Credentials --output json)"
+              export AWS_ACCESS_KEY_ID="$(echo "${creds}" | jq -r .AccessKeyId)"
+              export AWS_SECRET_ACCESS_KEY="$(echo "${creds}" | jq -r .SecretAccessKey)"
+              export AWS_SESSION_TOKEN="$(echo "${creds}" | jq -r .SessionToken)"
+              aws cloudformation delete-stack --stack-name LocksPreviewStack
+              aws cloudformation wait stack-delete-complete --stack-name LocksPreviewStack
+              unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+              ;;
+            "")
+              echo "LocksPreviewStack does not exist"
+              ;;
+            *)
+              echo "LocksPreviewStack is ${status}"
+              ;;
+          esac
+      - name: Deploy preview stack
+        if: steps.config.outputs.action == 'deploy'
+        env:
+          CDK_DEFAULT_ACCOUNT: "580956784928"
+          CDK_DEFAULT_REGION: us-east-1
+        run: npx cdk --app "npx tsx infrastructure/bin/locks.ts" deploy LocksPreviewStack --require-approval never
+      - name: Publish preview site
+        if: steps.config.outputs.action == 'deploy'
+        run: npx tsx scripts/deploy-preview.ts
+      - name: Seed 2025 playoffs and invite users
+        if: steps.config.outputs.action == 'deploy'
+        env:
+          PREVIEW_EMAILS: ${{ steps.config.outputs.emails }}
+        run: |
+          set -euo pipefail
+          node --input-type=module -e "
+            import { CloudFormationClient, DescribeStacksCommand } from '@aws-sdk/client-cloudformation';
+            const stacks = await new CloudFormationClient({ region: 'us-east-1' }).send(new DescribeStacksCommand({ StackName: 'LocksPreviewStack' }));
+            const outputs = Object.fromEntries((stacks.Stacks?.[0].Outputs ?? []).map(o => [o.OutputKey, o.OutputValue]));
+            if (outputs.TableName !== 'locks-preview') throw new Error('wrong table');
+            process.stdout.write(
+              'export PREVIEW_TABLE_NAME=' + outputs.TableName + '\n' +
+              'export PREVIEW_USER_POOL_ID=' + outputs.UserPoolId + '\n' +
+              'export PREVIEW_USER_POOL_CLIENT_ID=' + outputs.UserPoolClientId + '\n' +
+              'export PREVIEW_SITE_URL=https://' + outputs.DistributionDomainName + '\n'
+            );
+          " > /tmp/preview-env.sh
+          set -a
+          # shellcheck disable=SC1091
+          source /tmp/preview-env.sh
+          set +a
+          npx tsx scripts/seed-preview.ts
+      - name: Destroy preview stack
+        if: steps.config.outputs.action == 'destroy'
+        env:
+          CDK_DEFAULT_ACCOUNT: "580956784928"
+          CDK_DEFAULT_REGION: us-east-1
+        run: npx cdk --app "npx tsx infrastructure/bin/locks.ts" destroy LocksPreviewStack --force

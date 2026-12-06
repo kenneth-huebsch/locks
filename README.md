@@ -5,6 +5,19 @@ per week) plus a parallel **survivor** challenge (one straight-up team per week,
 no reuse, eliminate on loss/tie/miss). Same week UI — tap a team, then **Lock**
 and/or **Survive**.
 
+After every Week 18 game is final, standings crown the best regular-season
+record (most wins, then fewest losses; ties are co-leaders). A separate
+**playoff confidence** pool then opens for the same players: 13 straight-up
+games, each value 1–13 used once. A correct pick scores that value. Missing
+kickoff burns the lowest unused value for 0. A pick can change until that
+game starts. The next round appears only after the previous one is complete:
+every game in it is final, and the clock is at least four hours past each
+kickoff. A final score is applied only after that four-hour mark. Other
+players' picks stay hidden until kickoff. Once a game is scored, each line
+is `Name · Abbr · value` (green if correct, the same plain red if wrong or
+burned). **Update pick** stays gray until the card changes. **Discard**
+restores the saved team and value in the browser and does not call the API.
+
 ## Current deployment
 
 | Item | Value |
@@ -16,7 +29,7 @@ and/or **Survive**.
 | Production branch | `main` |
 | Login | Invite-only Cognito managed login |
 | Current users | Kenny, Jack, Eric |
-| Data | DynamoDB table `locks` (games slate, ATS picks, survivor) |
+| Data | DynamoDB table `locks` (games slate, ATS picks, survivor, playoff pool) |
 
 One-time survivor seed (after deploy): `npm run seed:survivor` (account guard +
 `LocksAppPublishRole`).
@@ -31,8 +44,10 @@ One-time survivor seed (after deploy): `npm run seed:survivor` (account guard +
 - EventBridge Scheduler group and a future Lambda execution role
 - GitHub Actions deployment using repository- and branch-restricted OIDC
 
-All AWS resources are defined in `LocksGitHubOidcStack` and `LocksAppStack`.
-The target is fixed to account `580956784928` in `us-east-1`.
+Production resources are defined in `LocksGitHubOidcStack` and `LocksAppStack`.
+`LocksPreviewIdentityStack` and `LocksPreviewStack` are a separate replay
+environment and are not deployed from `main`. The target is fixed to account
+`580956784928` in `us-east-1`.
 
 ```mermaid
 flowchart LR
@@ -59,6 +74,7 @@ permissions boundary.
 - Header **Weeks** dropdown defaults to the current week.
 - Current week: single-pending-pick entry UI.
 - Past weeks: read-only Picks Board for that week.
+- **Playoffs** opens once Week 18 is final. Rounds appear one at a time, newest on top.
 - Demo path: mock weeks 1–3 when `VITE_USE_MOCK_WEEKS` is not `false` (no historical API yet).
 
 ## Repository guide
@@ -68,7 +84,8 @@ permissions boundary.
 - `shared/`: shared API and fixture types
 - `infrastructure/`: TypeScript CDK stacks and assertions
 - `scripts/`: guarded publishing, configuration, and seeding
-- `.github/workflows/deploy.yml`: OIDC deployment from `main`
+- `.github/workflows/deploy.yml`: OIDC deployment of `LocksAppStack` from `main`
+- `.github/workflows/preview.yml`: label-gated preview deploy. See `.agent/skills/operating-locks/preview.md`
 - `PLAN.md`: product roadmap and later phases
 - `AGENTS.md`: mandatory rules for coding agents
 - `.agent/skills/managing-locks-infrastructure/`: agent infrastructure runbook
@@ -203,6 +220,14 @@ Detailed agent rules live in `AGENTS.md` and `.agent/skills/deploying-locks/`.
   profiles for those commands.
 - Foundation or IAM changes use `npm run deploy:oidc` locally and require
   explicit approval. They are intentionally excluded from GitHub Actions.
+  That command is the prerequisite for the preview stack: it updates
+  `LocksGitHubOidcStack`, waits 60 seconds, then deploys
+  `LocksPreviewIdentityStack`. Do not put both stacks in one `cdk deploy`.
+- The preview site is deployed by the Preview workflow on a same-repo pull
+  request labeled `preview`, reading `preview.config.json` (`deploy` or
+  `destroy`). A later push retriggers it while the label stays on. Destroy
+  deletes only `LocksPreviewStack`. Details:
+  `.agent/skills/operating-locks/preview.md`.
 - Never leave the bootstrap CloudFormation execution role attached to
   `AdministratorAccess`. Its normal state is the two scoped Locks CDK policies.
 - Remove temporary operator policies from `coding-agent` after bootstrap or

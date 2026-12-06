@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { emptySurvivorWeekState } from './lib/survivorState';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { App, type AppAuth } from './App';
 import type {
@@ -99,6 +99,10 @@ const pastWeek: CurrentWeekResponse = {
 const standings: StandingsResponse = {
   season: 2026,
   currentWeek: 3,
+  regularSeasonComplete: false,
+  seasonWinners: [],
+  playoffStatus: 'pending',
+  playoffLeaders: [],
   players: [
     {
       playerId: KENNY_SUB,
@@ -289,6 +293,7 @@ describe('App', () => {
     renderApp();
 
     expect(await screen.findByRole('button', { name: /^weeks$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^playoffs$/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^standings$/i })).toBeInTheDocument();
     expect(screen.getByLabelText(/^select week$/i)).toBeInTheDocument();
     expect(screen.getByRole('option', { name: /week 3 \(current\)/i })).toBeInTheDocument();
@@ -466,5 +471,117 @@ describe('App', () => {
     await user.click(screen.getByRole('button', { name: /sign out/i }));
 
     expect(logout).toHaveBeenCalledOnce();
+    expect(
+      screen.queryByRole('button', { name: 'Reset my picks' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Build /)).not.toBeInTheDocument();
+  });
+
+  it('opens an editable playoff board from Before Wild Card without grading', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      if (method === 'POST' && String(url).includes('/preview/grade')) {
+        return new Response(JSON.stringify({ result: { status: 'open' } }), {
+          status: 200,
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          now: '2026-01-09T18:00:00.000Z',
+          usingRealTime: false,
+        }),
+        { status: 200 },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const loadPlayoffs = vi.fn().mockResolvedValue({
+      season: 2025,
+      status: 'open',
+      now: '2026-01-09T18:00:00.000Z',
+      games: [
+        {
+          id: 'wc',
+          round: 'wild_card',
+          awayTeam: 'Buffalo Bills',
+          homeTeam: 'Jacksonville Jaguars',
+          awayAbbr: 'BUF',
+          homeAbbr: 'JAX',
+          commenceTime: '2026-01-11T18:00:00.000Z',
+          awayScore: 27,
+          homeScore: 24,
+          status: 'final',
+        },
+      ],
+      picks: [],
+      opponentsPicked: [],
+      standings: [
+        {
+          playerId: KENNY_SUB,
+          points: 0,
+          remainingValues: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
+        },
+      ],
+    });
+
+    render(
+      <App
+        auth={{
+          ...unauthenticatedAuth,
+          isAuthenticated: true,
+          accessToken: 'access-token',
+          userSub: KENNY_SUB,
+        }}
+        listWeeks={vi.fn().mockResolvedValue(weekSummaries)}
+        loadPlayoffs={loadPlayoffs}
+        loadPushVapidKey={vi.fn()}
+        loadStandings={vi.fn().mockResolvedValue(standings)}
+        loadWeek={vi.fn().mockResolvedValue(currentWeek)}
+        savePushSubscription={vi.fn()}
+        stage="preview"
+        buildSha="56b9298"
+      />,
+    );
+
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Preview time is 2026-01-09T18:00:00.000Z.',
+    );
+    expect(screen.getByText('Build 56b9298')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Before Wild Card' }));
+
+    expect(await screen.findByRole('button', { name: 'BUF' })).toBeEnabled();
+    expect(screen.getByLabelText('Confidence for BUF at JAX')).toBeEnabled();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Preview time is 2026-01-09T18:00:00.000Z.',
+    );
+    await user.click(screen.getByRole('button', { name: 'Grade now' }));
+    await waitFor(() => {
+      const calls = fetchMock.mock.calls;
+      const gradeAt = calls.findIndex(
+        ([url, init]) =>
+          String(url).includes('/preview/grade') &&
+          (init as RequestInit | undefined)?.method === 'POST',
+      );
+      expect(gradeAt).toBeGreaterThanOrEqual(0);
+      expect(
+        calls.slice(gradeAt + 1).some(([url, init]) => {
+          const method = (init as RequestInit | undefined)?.method ?? 'GET';
+          return String(url).includes('/preview/clock') && method === 'GET';
+        }),
+      ).toBe(true);
+    });
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Preview time is 2026-01-09T18:00:00.000Z.',
+    );
+    expect(screen.getByRole('status')).not.toHaveTextContent('uses real time');
+    await user.click(screen.getByRole('button', { name: 'Reset my picks' }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/preview/picks/reset',
+        expect.objectContaining({ method: 'POST' }),
+      );
+    });
+    expect(loadPlayoffs).toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 });

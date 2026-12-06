@@ -116,6 +116,10 @@ AWS_PROFILE=coding-agent aws scheduler update-schedule \
 
 Set `GRADE_GAMES_ENABLED=false` on GradeGames in CDK (or update the Lambda
 environment) and redeploy. This does not affect Odds sync or the SSM key.
+The same kill switch skips the playoff sync that rides these grade-games
+runs after Week 18. There is no separate playoff schedule. grade-games can
+write new playoff items on the locks table and still cannot read the Odds
+API parameter.
 
 ## Quota Tracking
 

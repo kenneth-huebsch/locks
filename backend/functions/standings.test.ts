@@ -117,6 +117,10 @@ describe('standings handler', () => {
     expect(JSON.parse(response.body)).toEqual({
       season: SEASON,
       currentWeek: 1,
+      regularSeasonComplete: false,
+      seasonWinners: [],
+      playoffStatus: 'pending',
+      playoffLeaders: [],
       players: [
         {
           playerId: PLAYER_A,
@@ -148,8 +152,8 @@ describe('standings handler', () => {
         },
       ],
     });
-    // active season + week picks + survivor meta
-    expect(send).toHaveBeenCalledTimes(3);
+    // active season + week picks + survivor meta + playoff meta
+    expect(send).toHaveBeenCalledTimes(4);
   });
 
   it('returns foundation empty standings when active season metadata is missing', async () => {
@@ -168,6 +172,10 @@ describe('standings handler', () => {
       season: FOUNDATION_WEEK.season,
       currentWeek: FOUNDATION_WEEK.week,
       players: [],
+      regularSeasonComplete: false,
+      seasonWinners: [],
+      playoffStatus: 'pending',
+      playoffLeaders: [],
     });
   });
 
@@ -258,7 +266,56 @@ describe('standings handler', () => {
         ],
       },
     ]);
-    // active season + 2 week queries + survivor meta
-    expect(send).toHaveBeenCalledTimes(4);
+    // active season + 2 week queries + survivor meta + playoff meta
+    expect(send).toHaveBeenCalledTimes(5);
+  });
+
+  it('crowns co-leaders once every Week 18 game is final', async () => {
+    const send = vi.fn(async (command) => {
+      if (command instanceof GetCommand) {
+        const key = command.input.Key ?? {};
+        if (typeof key.PK === 'string' && key.PK.startsWith('SURVIVOR#')) {
+          return {};
+        }
+        if (typeof key.PK === 'string' && key.PK.startsWith('PLAYOFF#')) {
+          return {};
+        }
+        return activeSeasonGet(18);
+      }
+      if (command instanceof QueryCommand) {
+        if (command.input.IndexName === 'GSI1') {
+          return { Items: [] };
+        }
+        return {
+          Items: [
+            { id: 'g1', status: 'final' },
+            { id: 'g2', status: 'final' },
+          ],
+        };
+      }
+      throw new Error('unexpected command');
+    });
+
+    const handler = createHandler(send);
+    const response = await handler(createEvent());
+    const body = JSON.parse(response.body);
+
+    expect(response.statusCode).toBe(200);
+    expect(body.regularSeasonComplete).toBe(true);
+    expect(body.seasonWinners).toEqual([
+      {
+        playerId: PLAYER_A,
+        record: { wins: 0, losses: 54, pushes: 0 },
+      },
+      {
+        playerId: PLAYER_B,
+        record: { wins: 0, losses: 54, pushes: 0 },
+      },
+    ]);
+    expect(body.players[0].season).toEqual({
+      wins: 0,
+      losses: 54,
+      pushes: 0,
+    });
   });
 });

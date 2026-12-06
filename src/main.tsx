@@ -3,7 +3,7 @@ import { StrictMode, useCallback } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AuthProvider, useAuth } from 'react-oidc-context';
 import { App } from './App';
-import { listWeeks, loadPushVapidKey, loadStandings, loadWeek, savePushSubscription } from './api';
+import { listWeeks, loadPlayoffs, loadPushVapidKey, loadStandings, loadWeek, savePushSubscription } from './api';
 import './index.css';
 import {
   loadRuntimeConfig,
@@ -24,6 +24,10 @@ function AuthenticatedApp({ config }: { config: RuntimeConfig }) {
   );
   const loadStandingsForConfig = useCallback(
     (accessToken: string) => loadStandings(accessToken, config.apiBaseUrl),
+    [config.apiBaseUrl],
+  );
+  const loadPlayoffsForConfig = useCallback(
+    (accessToken: string) => loadPlayoffs(accessToken, config.apiBaseUrl),
     [config.apiBaseUrl],
   );
   const loadPushVapidKeyForConfig = useCallback(
@@ -66,7 +70,10 @@ function AuthenticatedApp({ config }: { config: RuntimeConfig }) {
         signinSilent: auth.signinSilent,
         logout,
       }}
+      stage={config.stage}
+      buildSha={config.buildSha}
       loadStandings={loadStandingsForConfig}
+      loadPlayoffs={loadPlayoffsForConfig}
       loadPushVapidKey={loadPushVapidKeyForConfig}
       savePushSubscription={savePushSubscriptionForConfig}
       loadWeek={loadWeekForConfig}

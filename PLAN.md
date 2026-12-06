@@ -2,7 +2,7 @@
 
 ## Project status
 
-Last updated: September 8, 2026.
+Last updated: December 5, 2026.
 
 **Version one is feature-complete and live.** Phases 1–4 are done. Remaining
 work is operational (slate sync, optional marketing link) — not missing
@@ -567,4 +567,32 @@ Remaining asks are only the small ops items under **Current open items** above.
 - Player pick editing or deletion
 - In-app admin grading override UI (operator DynamoDB updates instead)
 - Extra immutable-pick banner copy beyond the existing confirm modal
-- Survivor prize tracking or playoff continuation
+- Survivor prize tracking
+
+## Playoffs
+
+Shipped in the app. Regular-season locks are unchanged.
+
+Regular-season winner and the postseason confidence pool:
+
+- The regular-season winner is the best W-L-P record (most wins, then fewest
+  losses). Equal wins and losses are shown as co-leaders. The crown appears
+  once every Week 18 game is final, and that week's missed slate counts as
+  `0-3-0`, same as earlier empty weeks.
+- The playoff pool is a separate competition for the same roster. Thirteen
+  straight-up games, one use of each confidence value 1–13, editable until
+  kickoff. A correct pick scores its value. A missed kickoff burns the
+  lowest unused value for 0 at kickoff, before the game is graded.
+- A final is applied only when the clock is at least four hours past
+  kickoff. A round is complete when it has its full slate (6 Wild Card, 4
+  Divisional, 2 Conference, 1 Super Bowl) and every game is final under that
+  rule. The next round stays hidden until then, newest round on top.
+- Scored lines read `Name · Abbr · value`. Correct is one green chip. Wrong
+  picks and burns share one red chip. A burn reads `Name · Missed · value`.
+  Update pick stays gray until the card changes. Discard restores the saved
+  values without an API call.
+- No operator seed. The next `grade-games` run after Week 18 is final opens
+  the pool, ingests ESPN postseason matchups (skipping TBD and the Pro Bowl),
+  burns misses, and grades finals. Round labels come from ESPN headlines
+  because the Super Bowl week index is not stable. The preview replay is
+  documented in `.agent/skills/operating-locks/preview.md`.

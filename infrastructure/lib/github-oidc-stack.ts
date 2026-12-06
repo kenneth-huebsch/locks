@@ -10,6 +10,7 @@ import {
   CompositePrincipal,
   Effect,
   FederatedPrincipal,
+  type IOpenIdConnectProvider,
   ManagedPolicy,
   OpenIdConnectProvider,
   PolicyStatement,
@@ -31,6 +32,20 @@ export const TARGET_ENV = {
 //   repo:kenneth-huebsch@25780362/locks@1317783805:ref:refs/heads/main
 const GITHUB_SUBJECT =
   'repo:kenneth-huebsch@25780362/locks@1317783805:ref:refs/heads/main';
+/** GitHub environment `preview`, not a branch ref. Production main trust stays unchanged. */
+export const PREVIEW_GITHUB_SUBJECT =
+  'repo:kenneth-huebsch@25780362/locks@1317783805:environment:preview';
+export const PREVIEW_GITHUB_ROLE_NAME = 'LocksPreviewGitHubRole';
+export const PREVIEW_DEPLOY_ROLE_NAME = 'LocksPreviewDeployRole';
+export const PREVIEW_EXECUTION_ROLE_NAME =
+  'LocksPreviewCloudFormationExecutionRole';
+export const PREVIEW_EXECUTION_POLICY_NAME =
+  'LocksPreviewCloudFormationExecutionPolicy';
+export const PREVIEW_IAM_EXECUTION_POLICY_NAME =
+  'LocksPreviewIamExecutionPolicy';
+export const PREVIEW_RUNTIME_BOUNDARY_NAME = 'LocksPreviewRuntimeBoundary';
+export const PREVIEW_TABLE_NAME = 'locks-preview';
+export const PREVIEW_BUCKET_NAME = `locks-preview-${TARGET_ACCOUNT}-${TARGET_REGION}-site`;
 export const APP_DEPLOY_ROLE_NAME = 'LocksAppDeployRole';
 export const APP_PUBLISH_ROLE_NAME = 'LocksAppPublishRole';
 export const APP_EXECUTION_ROLE_NAME =
@@ -43,6 +58,8 @@ export const APP_RUNTIME_BOUNDARY_NAME = 'LocksAppRuntimeBoundary';
 export const CODING_AGENT_READ_POLICY_NAME = 'LocksCodingAgentReadPolicy';
 
 export class LocksGitHubOidcStack extends Stack {
+  readonly gitHubProvider: OpenIdConnectProvider;
+
   constructor(scope: Construct, id: string, props: StackProps) {
     super(scope, id, props);
     assertTargetEnvironment(this);
@@ -51,6 +68,7 @@ export class LocksGitHubOidcStack extends Stack {
       url: 'https://token.actions.githubusercontent.com',
       clientIds: ['sts.amazonaws.com'],
     });
+    this.gitHubProvider = provider;
     const bootstrapExecutionRole = Role.fromRoleName(
       this,
       'BootstrapExecutionRole',
@@ -565,6 +583,7 @@ export class LocksGitHubOidcStack extends Stack {
               'iam:DeleteRole',
               'iam:GetRole',
               'iam:ListAttachedRolePolicies',
+              'iam:ListRolePolicies',
               'iam:TagRole',
               'iam:UntagRole',
               'iam:UpdateAssumeRolePolicy',
@@ -575,6 +594,9 @@ export class LocksGitHubOidcStack extends Stack {
               `arn:aws:iam::${TARGET_ACCOUNT}:role/${APP_DEPLOY_ROLE_NAME}`,
               `arn:aws:iam::${TARGET_ACCOUNT}:role/${APP_PUBLISH_ROLE_NAME}`,
               `arn:aws:iam::${TARGET_ACCOUNT}:role/${APP_EXECUTION_ROLE_NAME}`,
+              `arn:aws:iam::${TARGET_ACCOUNT}:role/${PREVIEW_GITHUB_ROLE_NAME}`,
+              `arn:aws:iam::${TARGET_ACCOUNT}:role/${PREVIEW_DEPLOY_ROLE_NAME}`,
+              `arn:aws:iam::${TARGET_ACCOUNT}:role/${PREVIEW_EXECUTION_ROLE_NAME}`,
             ],
           }),
           new PolicyStatement({
@@ -589,6 +611,8 @@ export class LocksGitHubOidcStack extends Stack {
               `arn:aws:iam::${TARGET_ACCOUNT}:role/LocksGitHubDeployRole`,
               `arn:aws:iam::${TARGET_ACCOUNT}:role/${APP_DEPLOY_ROLE_NAME}`,
               `arn:aws:iam::${TARGET_ACCOUNT}:role/${APP_PUBLISH_ROLE_NAME}`,
+              `arn:aws:iam::${TARGET_ACCOUNT}:role/${PREVIEW_GITHUB_ROLE_NAME}`,
+              `arn:aws:iam::${TARGET_ACCOUNT}:role/${PREVIEW_DEPLOY_ROLE_NAME}`,
             ],
           }),
           new PolicyStatement({
@@ -667,6 +691,9 @@ export class LocksGitHubOidcStack extends Stack {
               `arn:aws:iam::${TARGET_ACCOUNT}:policy/${APP_IAM_EXECUTION_POLICY_NAME}`,
               `arn:aws:iam::${TARGET_ACCOUNT}:policy/${APP_RUNTIME_BOUNDARY_NAME}`,
               `arn:aws:iam::${TARGET_ACCOUNT}:policy/${CODING_AGENT_READ_POLICY_NAME}`,
+              `arn:aws:iam::${TARGET_ACCOUNT}:policy/${PREVIEW_RUNTIME_BOUNDARY_NAME}`,
+              `arn:aws:iam::${TARGET_ACCOUNT}:policy/${PREVIEW_EXECUTION_POLICY_NAME}`,
+              `arn:aws:iam::${TARGET_ACCOUNT}:policy/${PREVIEW_IAM_EXECUTION_POLICY_NAME}`,
             ],
           }),
           new PolicyStatement({
@@ -998,6 +1025,24 @@ export class LocksGitHubOidcStack extends Stack {
       }),
     );
 
+    iamExecutionPolicy.addStatements(
+      new PolicyStatement({
+        sid: 'AttachPreviewExecutionPolicies',
+        actions: ['iam:AttachRolePolicy', 'iam:DetachRolePolicy'],
+        resources: [
+          `arn:aws:iam::${TARGET_ACCOUNT}:role/${PREVIEW_EXECUTION_ROLE_NAME}`,
+        ],
+        conditions: {
+          StringEquals: {
+            'iam:PolicyARN': [
+              `arn:aws:iam::${TARGET_ACCOUNT}:policy/${PREVIEW_EXECUTION_POLICY_NAME}`,
+              `arn:aws:iam::${TARGET_ACCOUNT}:policy/${PREVIEW_IAM_EXECUTION_POLICY_NAME}`,
+            ],
+          },
+        },
+      }),
+    );
+
     // Read-only policy for the coding-agent IAM user (used by live verification scripts).
     const codingAgentReadPolicy = new ManagedPolicy(
       this,
@@ -1172,6 +1217,586 @@ export class LocksGitHubOidcStack extends Stack {
     new CfnOutput(this, 'AppRuntimeBoundaryArn', {
       value: appRuntimeBoundary.managedPolicyArn,
     });
+  }
+}
+
+export interface LocksPreviewIdentityStackProps extends StackProps {
+  gitHubProvider: IOpenIdConnectProvider;
+}
+
+/**
+ * Preview roles and policies. Kept out of LocksGitHubOidcStack so CloudFormation
+ * cannot create them in the same update that grants the bootstrap execution
+ * role permission to create them. IAM is eventually consistent, so deploy-oidc
+ * waits after the policy update before deploying this stack.
+ */
+export class LocksPreviewIdentityStack extends Stack {
+  constructor(
+    scope: Construct,
+    id: string,
+    props: LocksPreviewIdentityStackProps,
+  ) {
+    super(scope, id, props);
+    assertTargetEnvironment(this);
+    const provider = props.gitHubProvider;
+
+    const previewBoundary = new ManagedPolicy(this, 'PreviewRuntimeBoundary', {
+      managedPolicyName: PREVIEW_RUNTIME_BOUNDARY_NAME,
+      description: 'Maximum permissions for Locks preview runtime roles',
+      statements: [
+        new PolicyStatement({
+          sid: 'PreviewTable',
+          actions: [
+            'dynamodb:BatchGetItem',
+            'dynamodb:ConditionCheckItem',
+            'dynamodb:DescribeTable',
+            'dynamodb:GetItem',
+            'dynamodb:PutItem',
+            'dynamodb:DeleteItem',
+            'dynamodb:Query',
+            'dynamodb:Scan',
+            'dynamodb:TransactWriteItems',
+            'dynamodb:UpdateItem',
+          ],
+          resources: [
+            `arn:aws:dynamodb:${TARGET_REGION}:${TARGET_ACCOUNT}:table/${PREVIEW_TABLE_NAME}`,
+            `arn:aws:dynamodb:${TARGET_REGION}:${TARGET_ACCOUNT}:table/${PREVIEW_TABLE_NAME}/index/*`,
+          ],
+        }),
+        new PolicyStatement({
+          sid: 'PreviewSite',
+          actions: [
+            's3:DeleteObject',
+            's3:DeleteObjectVersion',
+            's3:GetBucketLocation',
+            's3:GetBucketVersioning',
+            's3:GetObject',
+            's3:ListBucket',
+            's3:ListBucketVersions',
+            's3:PutObject',
+          ],
+          resources: [
+            `arn:aws:s3:::${PREVIEW_BUCKET_NAME}`,
+            `arn:aws:s3:::${PREVIEW_BUCKET_NAME}/*`,
+          ],
+        }),
+        new PolicyStatement({
+          sid: 'PreviewLogs',
+          actions: [
+            'logs:CreateLogGroup',
+            'logs:CreateLogStream',
+            'logs:PutLogEvents',
+          ],
+          resources: [
+            `arn:aws:logs:${TARGET_REGION}:${TARGET_ACCOUNT}:log-group:/aws/lambda/LocksPreviewStack-*`,
+            `arn:aws:logs:${TARGET_REGION}:${TARGET_ACCOUNT}:log-group:/aws/lambda/LocksPreviewStack-*:*`,
+          ],
+        }),
+      ],
+    });
+
+    const previewExecutionRole = new Role(this, 'PreviewExecutionRole', {
+      roleName: PREVIEW_EXECUTION_ROLE_NAME,
+      assumedBy: new ServicePrincipal('cloudformation.amazonaws.com'),
+      description: 'Executes CloudFormation changes only for LocksPreviewStack',
+    });
+    const previewExecutionPolicy = new ManagedPolicy(
+      this,
+      'PreviewExecutionPolicy',
+      {
+        managedPolicyName: PREVIEW_EXECUTION_POLICY_NAME,
+        description: 'CloudFormation service permissions for LocksPreviewStack',
+        statements: [
+          new PolicyStatement({
+            sid: 'CreateNoArn',
+            actions: [
+              'cloudfront:CreateDistribution',
+              'cloudfront:CreateFunction',
+              'cloudfront:CreateOriginAccessControl',
+              'cognito-idp:CreateUserPool',
+            ],
+            resources: ['*'],
+          }),
+          new PolicyStatement({
+            sid: 'Api',
+            actions: [
+              'apigateway:DELETE',
+              'apigateway:GET',
+              'apigateway:PATCH',
+              'apigateway:POST',
+              'apigateway:PUT',
+              'apigateway:TagResource',
+              'apigateway:UntagResource',
+            ],
+            // HTTP APIs and their tags use different ARN shapes (/v2/apis
+            // and /tags/<encoded-arn>). One regional prefix covers create,
+            // route, authorizer, stage, and tag calls.
+            resources: [`arn:aws:apigateway:${TARGET_REGION}::/*`],
+          }),
+          new PolicyStatement({
+            sid: 'CfDist',
+            actions: [
+              'cloudfront:CreateInvalidation',
+              'cloudfront:DeleteDistribution',
+              'cloudfront:GetDistribution',
+              'cloudfront:GetDistributionConfig',
+              'cloudfront:ListTagsForResource',
+              'cloudfront:TagResource',
+              'cloudfront:UntagResource',
+              'cloudfront:UpdateDistribution',
+            ],
+            resources: [
+              `arn:aws:cloudfront::${TARGET_ACCOUNT}:distribution/*`,
+            ],
+          }),
+          new PolicyStatement({
+            sid: 'CfFn',
+            actions: [
+              'cloudfront:DeleteFunction',
+              'cloudfront:DescribeFunction',
+              'cloudfront:GetFunction',
+              'cloudfront:ListTagsForResource',
+              'cloudfront:PublishFunction',
+              'cloudfront:TagResource',
+              'cloudfront:UntagResource',
+              'cloudfront:UpdateFunction',
+            ],
+            resources: [
+              `arn:aws:cloudfront::${TARGET_ACCOUNT}:function/*`,
+            ],
+          }),
+          new PolicyStatement({
+            sid: 'CfOac',
+            actions: [
+              'cloudfront:DeleteOriginAccessControl',
+              'cloudfront:GetOriginAccessControl',
+              'cloudfront:ListTagsForResource',
+              'cloudfront:TagResource',
+              'cloudfront:UntagResource',
+              'cloudfront:UpdateOriginAccessControl',
+            ],
+            resources: [
+              `arn:aws:cloudfront::${TARGET_ACCOUNT}:origin-access-control/*`,
+            ],
+          }),
+          new PolicyStatement({
+            sid: 'Cognito',
+            actions: [
+              'cognito-idp:AdminCreateUser',
+              'cognito-idp:AdminDeleteUser',
+              'cognito-idp:AdminGetUser',
+              'cognito-idp:CreateUserPoolClient',
+              'cognito-idp:CreateUserPoolDomain',
+              'cognito-idp:DeleteUserPool',
+              'cognito-idp:DeleteUserPoolClient',
+              'cognito-idp:DeleteUserPoolDomain',
+              'cognito-idp:DescribeUserPool',
+              'cognito-idp:DescribeUserPoolClient',
+              'cognito-idp:DescribeUserPoolDomain',
+              'cognito-idp:TagResource',
+              'cognito-idp:UntagResource',
+              'cognito-idp:UpdateUserPool',
+              'cognito-idp:UpdateUserPoolClient',
+            ],
+            // No resource-tag condition. CreateUserPool applies the preview
+            // tag in the same call, and a tag condition rejects that first
+            // TagResource and the client and domain calls that follow it.
+            resources: [
+              `arn:aws:cognito-idp:${TARGET_REGION}:${TARGET_ACCOUNT}:userpool/*`,
+            ],
+          }),
+          new PolicyStatement({
+            sid: 'Ddb',
+            actions: [
+              'dynamodb:CreateTable',
+              'dynamodb:DeleteTable',
+              'dynamodb:DescribeContinuousBackups',
+              'dynamodb:DescribeTable',
+              'dynamodb:DescribeTimeToLive',
+              'dynamodb:ListTagsOfResource',
+              'dynamodb:TagResource',
+              'dynamodb:UntagResource',
+              'dynamodb:UpdateContinuousBackups',
+              'dynamodb:UpdateTable',
+            ],
+            resources: [
+              `arn:aws:dynamodb:${TARGET_REGION}:${TARGET_ACCOUNT}:table/${PREVIEW_TABLE_NAME}`,
+              `arn:aws:dynamodb:${TARGET_REGION}:${TARGET_ACCOUNT}:table/${PREVIEW_TABLE_NAME}/index/*`,
+            ],
+          }),
+          new PolicyStatement({
+            sid: 'Lambda',
+            actions: [
+              'lambda:AddPermission',
+              'lambda:CreateFunction',
+              'lambda:DeleteFunction',
+              'lambda:GetFunction',
+              'lambda:GetFunctionConfiguration',
+              'lambda:GetPolicy',
+              'lambda:ListTags',
+              'lambda:RemovePermission',
+              'lambda:TagResource',
+              'lambda:UntagResource',
+              'lambda:UpdateFunctionCode',
+              'lambda:UpdateFunctionConfiguration',
+            ],
+            resources: [
+              `arn:aws:lambda:${TARGET_REGION}:${TARGET_ACCOUNT}:function:LocksPreviewStack-*`,
+            ],
+          }),
+          new PolicyStatement({
+            sid: 'Logs',
+            actions: [
+              'logs:CreateLogGroup',
+              'logs:DeleteLogGroup',
+              'logs:ListTagsForResource',
+              'logs:PutRetentionPolicy',
+              'logs:TagLogGroup',
+              'logs:TagResource',
+              'logs:UntagLogGroup',
+              'logs:UntagResource',
+            ],
+            resources: [
+              `arn:aws:logs:${TARGET_REGION}:${TARGET_ACCOUNT}:log-group:/aws/lambda/LocksPreviewStack-*`,
+            ],
+          }),
+          new PolicyStatement({
+            sid: 'SiteBucket',
+            actions: [
+              's3:CreateBucket',
+              's3:DeleteBucket',
+              's3:DeleteBucketPolicy',
+              's3:GetBucketLocation',
+              's3:GetBucketPolicy',
+              's3:GetBucketTagging',
+              's3:GetEncryptionConfiguration',
+              's3:ListBucket',
+              's3:PutBucketPolicy',
+              's3:PutBucketPublicAccessBlock',
+              's3:PutBucketTagging',
+              's3:PutEncryptionConfiguration',
+            ],
+            resources: [`arn:aws:s3:::${PREVIEW_BUCKET_NAME}`],
+          }),
+          new PolicyStatement({
+            sid: 'SiteObjects',
+            actions: ['s3:DeleteObject', 's3:GetObject', 's3:PutObject'],
+            resources: [`arn:aws:s3:::${PREVIEW_BUCKET_NAME}/*`],
+          }),
+          new PolicyStatement({
+            sid: 'CdkAssets',
+            actions: ['s3:GetObject'],
+            resources: [
+              `arn:aws:s3:::cdk-hnb659fds-assets-${TARGET_ACCOUNT}-${TARGET_REGION}/*`,
+            ],
+          }),
+          new PolicyStatement({
+            sid: 'InvokeCustomResources',
+            actions: ['lambda:InvokeFunction'],
+            resources: [
+              `arn:aws:lambda:${TARGET_REGION}:${TARGET_ACCOUNT}:function:LocksPreviewStack-*`,
+            ],
+          }),
+          new PolicyStatement({
+            sid: 'BootstrapVersion',
+            actions: ['ssm:GetParameters'],
+            resources: [
+              `arn:aws:ssm:${TARGET_REGION}:${TARGET_ACCOUNT}:parameter/cdk-bootstrap/hnb659fds/version`,
+            ],
+          }),
+        ],
+        roles: [previewExecutionRole],
+      },
+    );
+    new ManagedPolicy(this, 'PreviewIamExecutionPolicy', {
+      managedPolicyName: PREVIEW_IAM_EXECUTION_POLICY_NAME,
+      description: 'CloudFormation IAM permissions for LocksPreviewStack roles',
+      statements: [
+        new PolicyStatement({
+          sid: 'CreateRuntimeRole',
+          actions: ['iam:CreateRole'],
+          resources: [
+            `arn:aws:iam::${TARGET_ACCOUNT}:role/LocksPreviewStack-*`,
+          ],
+          conditions: {
+            StringEquals: {
+              'iam:PermissionsBoundary': previewBoundary.managedPolicyArn,
+            },
+          },
+        }),
+        new PolicyStatement({
+          sid: 'RuntimeRoles',
+          actions: [
+            'iam:DeleteRole',
+            'iam:DeleteRolePolicy',
+            'iam:GetRole',
+            'iam:GetRolePolicy',
+            'iam:ListAttachedRolePolicies',
+            'iam:ListRolePolicies',
+            'iam:PutRolePolicy',
+            'iam:TagRole',
+            'iam:UntagRole',
+            'iam:UpdateAssumeRolePolicy',
+          ],
+          resources: [
+            `arn:aws:iam::${TARGET_ACCOUNT}:role/LocksPreviewStack-*`,
+          ],
+        }),
+        new PolicyStatement({
+          sid: 'EnforceBoundary',
+          actions: ['iam:PutRolePermissionsBoundary'],
+          resources: [
+            `arn:aws:iam::${TARGET_ACCOUNT}:role/LocksPreviewStack-*`,
+          ],
+          conditions: {
+            StringEquals: {
+              'iam:PermissionsBoundary': previewBoundary.managedPolicyArn,
+            },
+          },
+        }),
+        new PolicyStatement({
+          sid: 'RuntimeManagedPolicy',
+          actions: ['iam:AttachRolePolicy', 'iam:DetachRolePolicy'],
+          resources: [
+            `arn:aws:iam::${TARGET_ACCOUNT}:role/LocksPreviewStack-*`,
+          ],
+          conditions: {
+            StringEquals: {
+              'iam:PolicyARN':
+                'arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole',
+            },
+          },
+        }),
+        new PolicyStatement({
+          sid: 'PassRuntimeRoles',
+          actions: ['iam:PassRole'],
+          resources: [
+            `arn:aws:iam::${TARGET_ACCOUNT}:role/LocksPreviewStack-*`,
+          ],
+          conditions: {
+            StringEquals: {
+              'iam:PassedToService': 'lambda.amazonaws.com',
+            },
+          },
+        }),
+      ],
+      roles: [previewExecutionRole],
+    });
+
+    const previewGitHubRole = new Role(this, 'PreviewGitHubRole', {
+      roleName: PREVIEW_GITHUB_ROLE_NAME,
+      assumedBy: new FederatedPrincipal(
+        provider.openIdConnectProviderArn,
+        {
+          StringEquals: {
+            'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
+            'token.actions.githubusercontent.com:sub': PREVIEW_GITHUB_SUBJECT,
+          },
+        },
+        'sts:AssumeRoleWithWebIdentity',
+      ),
+      description: 'Deploys the Locks preview stack from the preview environment',
+      maxSessionDuration: Duration.hours(1),
+    });
+    const previewDeployRole = new Role(this, 'PreviewDeployRole', {
+      roleName: PREVIEW_DEPLOY_ROLE_NAME,
+      assumedBy: new ArnPrincipal(previewGitHubRole.roleArn),
+      description: 'Initiates CloudFormation deployments only for LocksPreviewStack',
+      maxSessionDuration: Duration.hours(1),
+    });
+    previewDeployRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'ReadPreviewStack',
+        actions: [
+          'cloudformation:ContinueUpdateRollback',
+          'cloudformation:DeleteStack',
+          'cloudformation:DescribeStackEvents',
+          'cloudformation:DescribeStackResources',
+          'cloudformation:DescribeStacks',
+          'cloudformation:GetTemplate',
+          'cloudformation:GetTemplateSummary',
+          'cloudformation:RollbackStack',
+          'cloudformation:UpdateTerminationProtection',
+        ],
+        resources: [
+          `arn:aws:cloudformation:${TARGET_REGION}:${TARGET_ACCOUNT}:stack/LocksPreviewStack/*`,
+        ],
+      }),
+    );
+    previewDeployRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'WritePreviewStackWithRole',
+        actions: [
+          'cloudformation:CreateStack',
+          'cloudformation:UpdateStack',
+        ],
+        resources: [
+          `arn:aws:cloudformation:${TARGET_REGION}:${TARGET_ACCOUNT}:stack/LocksPreviewStack/*`,
+        ],
+        conditions: {
+          StringEquals: {
+            'cloudformation:RoleArn':
+              `arn:aws:iam::${TARGET_ACCOUNT}:role/${PREVIEW_EXECUTION_ROLE_NAME}`,
+          },
+        },
+      }),
+    );
+    previewDeployRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'PreviewChangeSets',
+        actions: [
+          'cloudformation:DeleteChangeSet',
+          'cloudformation:DescribeChangeSet',
+          'cloudformation:ExecuteChangeSet',
+        ],
+        resources: [
+          `arn:aws:cloudformation:${TARGET_REGION}:${TARGET_ACCOUNT}:stack/LocksPreviewStack/*`,
+          `arn:aws:cloudformation:${TARGET_REGION}:${TARGET_ACCOUNT}:changeSet/cdk-deploy-change-set/*`,
+        ],
+      }),
+    );
+    previewDeployRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'CreatePreviewChangeSetWithRole',
+        actions: ['cloudformation:CreateChangeSet'],
+        resources: [
+          `arn:aws:cloudformation:${TARGET_REGION}:${TARGET_ACCOUNT}:stack/LocksPreviewStack/*`,
+          `arn:aws:cloudformation:${TARGET_REGION}:${TARGET_ACCOUNT}:changeSet/cdk-deploy-change-set/*`,
+        ],
+        conditions: {
+          StringEquals: {
+            'cloudformation:RoleArn':
+              `arn:aws:iam::${TARGET_ACCOUNT}:role/${PREVIEW_EXECUTION_ROLE_NAME}`,
+          },
+        },
+      }),
+    );
+    previewDeployRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'PassPreviewExecutionRole',
+        actions: ['iam:PassRole'],
+        resources: [
+          `arn:aws:iam::${TARGET_ACCOUNT}:role/${PREVIEW_EXECUTION_ROLE_NAME}`,
+        ],
+        conditions: {
+          StringEquals: {
+            'iam:PassedToService': 'cloudformation.amazonaws.com',
+          },
+        },
+      }),
+    );
+    previewDeployRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'ReadBootstrap',
+        actions: ['s3:GetBucketLocation', 's3:GetObject', 's3:ListBucket'],
+        resources: [
+          `arn:aws:s3:::cdk-hnb659fds-assets-${TARGET_ACCOUNT}-${TARGET_REGION}`,
+          `arn:aws:s3:::cdk-hnb659fds-assets-${TARGET_ACCOUNT}-${TARGET_REGION}/*`,
+        ],
+      }),
+    );
+    previewDeployRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'ReadBootstrapVersion',
+        actions: ['ssm:GetParameter', 'ssm:GetParameters'],
+        resources: [
+          `arn:aws:ssm:${TARGET_REGION}:${TARGET_ACCOUNT}:parameter/cdk-bootstrap/hnb659fds/version`,
+        ],
+      }),
+    );
+    previewDeployRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'CallerIdentity',
+        actions: ['sts:GetCallerIdentity'],
+        resources: ['*'],
+      }),
+    );
+    previewDeployRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'AssumePublishAndLookup',
+        actions: ['sts:AssumeRole'],
+        resources: [
+          `arn:aws:iam::${TARGET_ACCOUNT}:role/cdk-hnb659fds-file-publishing-role-${TARGET_ACCOUNT}-${TARGET_REGION}`,
+          `arn:aws:iam::${TARGET_ACCOUNT}:role/cdk-hnb659fds-image-publishing-role-${TARGET_ACCOUNT}-${TARGET_REGION}`,
+          `arn:aws:iam::${TARGET_ACCOUNT}:role/cdk-hnb659fds-lookup-role-${TARGET_ACCOUNT}-${TARGET_REGION}`,
+        ],
+      }),
+    );
+    previewGitHubRole.addToPolicy(
+      new PolicyStatement({
+        actions: ['sts:AssumeRole'],
+        resources: [
+          `arn:aws:iam::${TARGET_ACCOUNT}:role/${PREVIEW_DEPLOY_ROLE_NAME}`,
+          `arn:aws:iam::${TARGET_ACCOUNT}:role/cdk-hnb659fds-file-publishing-role-${TARGET_ACCOUNT}-${TARGET_REGION}`,
+          `arn:aws:iam::${TARGET_ACCOUNT}:role/cdk-hnb659fds-image-publishing-role-${TARGET_ACCOUNT}-${TARGET_REGION}`,
+          `arn:aws:iam::${TARGET_ACCOUNT}:role/cdk-hnb659fds-lookup-role-${TARGET_ACCOUNT}-${TARGET_REGION}`,
+        ],
+      }),
+    );
+    previewGitHubRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'SeedPreviewTable',
+        actions: [
+          'dynamodb:DeleteItem',
+          'dynamodb:GetItem',
+          'dynamodb:PutItem',
+          'dynamodb:Query',
+        ],
+        resources: [
+          `arn:aws:dynamodb:${TARGET_REGION}:${TARGET_ACCOUNT}:table/${PREVIEW_TABLE_NAME}`,
+          `arn:aws:dynamodb:${TARGET_REGION}:${TARGET_ACCOUNT}:table/${PREVIEW_TABLE_NAME}/index/*`,
+        ],
+      }),
+    );
+    previewGitHubRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'PublishPreviewSite',
+        actions: ['s3:DeleteObject', 's3:ListBucket', 's3:PutObject'],
+        resources: [
+          `arn:aws:s3:::${PREVIEW_BUCKET_NAME}`,
+          `arn:aws:s3:::${PREVIEW_BUCKET_NAME}/*`,
+        ],
+      }),
+    );
+    previewGitHubRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'PreviewDescribe',
+        actions: ['cloudformation:DescribeStacks'],
+        resources: [
+          `arn:aws:cloudformation:${TARGET_REGION}:${TARGET_ACCOUNT}:stack/LocksPreviewStack/*`,
+        ],
+      }),
+    );
+    previewGitHubRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'InvitePreviewUsers',
+        actions: [
+          'cognito-idp:AdminCreateUser',
+          'cognito-idp:AdminGetUser',
+          'cognito-idp:DescribeUserPool',
+          'cognito-idp:DescribeUserPoolClient',
+          'cognito-idp:UpdateUserPoolClient',
+        ],
+        resources: [
+          `arn:aws:cognito-idp:${TARGET_REGION}:${TARGET_ACCOUNT}:userpool/*`,
+        ],
+        conditions: {
+          StringEquals: {
+            'aws:ResourceTag/locks:stage': 'preview',
+          },
+        },
+      }),
+    );
+    previewGitHubRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'InvalidatePreview',
+        actions: ['cloudfront:CreateInvalidation'],
+        resources: [
+          `arn:aws:cloudfront::${TARGET_ACCOUNT}:distribution/*`,
+        ],
+      }),
+    );
+    void previewExecutionPolicy;
   }
 }
 
