@@ -1,7 +1,11 @@
 import { App } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { LocksAppStack } from '../lib/locks-app-stack.js';
-import { TARGET_ENV } from '../lib/github-oidc-stack.js';
+import {
+  LocksGitHubOidcStack,
+  LocksPreviewIdentityStack,
+  TARGET_ENV,
+} from '../lib/github-oidc-stack.js';
 
 describe('LocksPreviewStack', () => {
   const app = new App();
@@ -46,4 +50,203 @@ describe('LocksPreviewStack', () => {
       AssumeRolePolicyDocument: Match.anyValue(),
     });
   });
+
+  it('covers create, tag, update, and delete for every preview resource type', () => {
+    const identityApp = new App();
+    const oidc = new LocksGitHubOidcStack(identityApp, 'LocksGitHubOidcStack', {
+      env: TARGET_ENV,
+    });
+    const identity = new LocksPreviewIdentityStack(
+      identityApp,
+      'LocksPreviewIdentityStack',
+      {
+        env: TARGET_ENV,
+        gitHubProvider: oidc.gitHubProvider,
+      },
+    );
+    const statements = Object.values(
+      Template.fromStack(identity).findResources('AWS::IAM::ManagedPolicy'),
+    )
+      .filter((policy) =>
+        [
+          'LocksPreviewCloudFormationExecutionPolicy',
+          'LocksPreviewIamExecutionPolicy',
+        ].includes(policy.Properties.ManagedPolicyName),
+      )
+      .flatMap(
+        (policy) =>
+          policy.Properties.PolicyDocument.Statement as PolicyStatement[],
+      );
+    const actions = new Set(
+      statements.flatMap((statement) =>
+        Array.isArray(statement.Action) ? statement.Action : [statement.Action],
+      ),
+    );
+    const types = new Set(
+      Object.values(template.toJSON().Resources).map(
+        (resource) => (resource as { Type: string }).Type,
+      ),
+    );
+    // CDK adds this at assembly time. It has no AWS API.
+    types.delete('AWS::CDK::Metadata');
+
+    expect([...types].sort()).toEqual(Object.keys(RESOURCE_IAM).sort());
+    for (const type of types) {
+      const required = RESOURCE_IAM[type];
+      for (const action of [
+        ...required.create,
+        ...required.tag,
+        ...required.update,
+        ...required.delete,
+      ]) {
+        expect(actions, `${type} ${action}`).toContain(action);
+      }
+    }
+
+    const api = statements.find((statement) =>
+      asList(statement.Action).includes('apigateway:POST'),
+    );
+    expect(asList(api?.Resource)).toContain(
+      'arn:aws:apigateway:us-east-1::/*',
+    );
+    const cognitoTag = statements.find((statement) =>
+      asList(statement.Action).includes('cognito-idp:TagResource'),
+    );
+    expect(cognitoTag?.Condition).toBeUndefined();
+    expect(asList(cognitoTag?.Resource).join(' ')).not.toContain('table/locks"');
+  });
 });
+
+/** IAM the preview execution role must hold for each synthesized resource. */
+const RESOURCE_IAM: Record<
+  string,
+  { create: string[]; tag: string[]; update: string[]; delete: string[] }
+> = {
+  'AWS::ApiGatewayV2::Api': {
+    create: ['apigateway:POST'],
+    tag: ['apigateway:POST'],
+    update: ['apigateway:PATCH'],
+    delete: ['apigateway:DELETE'],
+  },
+  'AWS::ApiGatewayV2::Authorizer': {
+    create: ['apigateway:POST'],
+    tag: ['apigateway:POST'],
+    update: ['apigateway:PATCH'],
+    delete: ['apigateway:DELETE'],
+  },
+  'AWS::ApiGatewayV2::Integration': {
+    create: ['apigateway:POST'],
+    tag: ['apigateway:POST'],
+    update: ['apigateway:PATCH'],
+    delete: ['apigateway:DELETE'],
+  },
+  'AWS::ApiGatewayV2::Route': {
+    create: ['apigateway:POST'],
+    tag: ['apigateway:POST'],
+    update: ['apigateway:PATCH'],
+    delete: ['apigateway:DELETE'],
+  },
+  'AWS::ApiGatewayV2::Stage': {
+    create: ['apigateway:POST'],
+    tag: ['apigateway:POST'],
+    update: ['apigateway:PATCH'],
+    delete: ['apigateway:DELETE'],
+  },
+  'AWS::CloudFront::Distribution': {
+    create: ['cloudfront:CreateDistribution'],
+    tag: ['cloudfront:TagResource'],
+    update: ['cloudfront:UpdateDistribution'],
+    delete: ['cloudfront:DeleteDistribution'],
+  },
+  'AWS::CloudFront::Function': {
+    create: ['cloudfront:CreateFunction', 'cloudfront:PublishFunction'],
+    tag: ['cloudfront:TagResource'],
+    update: ['cloudfront:UpdateFunction'],
+    delete: ['cloudfront:DeleteFunction'],
+  },
+  'AWS::CloudFront::OriginAccessControl': {
+    create: ['cloudfront:CreateOriginAccessControl'],
+    tag: ['cloudfront:TagResource'],
+    update: ['cloudfront:UpdateOriginAccessControl'],
+    delete: ['cloudfront:DeleteOriginAccessControl'],
+  },
+  'AWS::Cognito::UserPool': {
+    create: ['cognito-idp:CreateUserPool'],
+    tag: ['cognito-idp:TagResource'],
+    update: ['cognito-idp:UpdateUserPool'],
+    delete: ['cognito-idp:DeleteUserPool'],
+  },
+  'AWS::Cognito::UserPoolClient': {
+    create: ['cognito-idp:CreateUserPoolClient'],
+    tag: ['cognito-idp:TagResource'],
+    update: ['cognito-idp:UpdateUserPoolClient'],
+    delete: ['cognito-idp:DeleteUserPoolClient'],
+  },
+  'AWS::Cognito::UserPoolDomain': {
+    create: ['cognito-idp:CreateUserPoolDomain'],
+    tag: ['cognito-idp:TagResource'],
+    update: ['cognito-idp:DescribeUserPoolDomain'],
+    delete: ['cognito-idp:DeleteUserPoolDomain'],
+  },
+  'AWS::DynamoDB::Table': {
+    create: ['dynamodb:CreateTable'],
+    tag: ['dynamodb:TagResource'],
+    update: ['dynamodb:UpdateTable'],
+    delete: ['dynamodb:DeleteTable'],
+  },
+  'AWS::IAM::Policy': {
+    create: ['iam:PutRolePolicy'],
+    tag: ['iam:TagRole'],
+    update: ['iam:PutRolePolicy'],
+    delete: ['iam:DeleteRolePolicy'],
+  },
+  'AWS::IAM::Role': {
+    create: ['iam:CreateRole'],
+    tag: ['iam:TagRole'],
+    update: ['iam:UpdateAssumeRolePolicy'],
+    delete: ['iam:DeleteRole'],
+  },
+  'AWS::Lambda::Function': {
+    create: ['lambda:CreateFunction'],
+    tag: ['lambda:TagResource'],
+    update: ['lambda:UpdateFunctionCode', 'lambda:UpdateFunctionConfiguration'],
+    delete: ['lambda:DeleteFunction'],
+  },
+  'AWS::Lambda::Permission': {
+    create: ['lambda:AddPermission'],
+    tag: ['lambda:TagResource'],
+    update: ['lambda:GetPolicy'],
+    delete: ['lambda:RemovePermission'],
+  },
+  'AWS::S3::Bucket': {
+    create: ['s3:CreateBucket'],
+    tag: ['s3:PutBucketTagging'],
+    update: ['s3:PutEncryptionConfiguration', 's3:PutBucketPublicAccessBlock'],
+    delete: ['s3:DeleteBucket'],
+  },
+  'AWS::S3::BucketPolicy': {
+    create: ['s3:PutBucketPolicy'],
+    tag: ['s3:PutBucketTagging'],
+    update: ['s3:PutBucketPolicy'],
+    delete: ['s3:DeleteBucketPolicy'],
+  },
+  'Custom::S3AutoDeleteObjects': {
+    create: ['lambda:InvokeFunction'],
+    tag: ['lambda:TagResource'],
+    update: ['lambda:UpdateFunctionCode'],
+    delete: ['lambda:InvokeFunction', 'lambda:DeleteFunction'],
+  },
+};
+
+interface PolicyStatement {
+  Action: string | string[];
+  Condition?: unknown;
+  Resource?: string | string[];
+}
+
+function asList(value: string | string[] | undefined): string[] {
+  if (value === undefined) {
+    return [];
+  }
+  return Array.isArray(value) ? value : [value];
+}

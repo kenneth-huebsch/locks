@@ -1267,6 +1267,8 @@ export class LocksPreviewIdentityStack extends Stack {
           actions: [
             's3:DeleteObject',
             's3:DeleteObjectVersion',
+            's3:GetBucketLocation',
+            's3:GetBucketVersioning',
             's3:GetObject',
             's3:ListBucket',
             's3:ListBucketVersions',
@@ -1325,10 +1327,10 @@ export class LocksPreviewIdentityStack extends Stack {
               'apigateway:TagResource',
               'apigateway:UntagResource',
             ],
-            resources: [
-              `arn:aws:apigateway:${TARGET_REGION}::/apis`,
-              `arn:aws:apigateway:${TARGET_REGION}::/apis/*`,
-            ],
+            // HTTP APIs and their tags use different ARN shapes (/v2/apis
+            // and /tags/<encoded-arn>). One regional prefix covers create,
+            // route, authorizer, stage, and tag calls.
+            resources: [`arn:aws:apigateway:${TARGET_REGION}::/*`],
           }),
           new PolicyStatement({
             sid: 'CfDist',
@@ -1367,6 +1369,9 @@ export class LocksPreviewIdentityStack extends Stack {
             actions: [
               'cloudfront:DeleteOriginAccessControl',
               'cloudfront:GetOriginAccessControl',
+              'cloudfront:ListTagsForResource',
+              'cloudfront:TagResource',
+              'cloudfront:UntagResource',
               'cloudfront:UpdateOriginAccessControl',
             ],
             resources: [
@@ -1392,14 +1397,12 @@ export class LocksPreviewIdentityStack extends Stack {
               'cognito-idp:UpdateUserPool',
               'cognito-idp:UpdateUserPoolClient',
             ],
+            // No resource-tag condition. CreateUserPool applies the preview
+            // tag in the same call, and a tag condition rejects that first
+            // TagResource and the client and domain calls that follow it.
             resources: [
               `arn:aws:cognito-idp:${TARGET_REGION}:${TARGET_ACCOUNT}:userpool/*`,
             ],
-            conditions: {
-              StringEquals: {
-                'aws:ResourceTag/locks:stage': 'preview',
-              },
-            },
           }),
           new PolicyStatement({
             sid: 'Ddb',
@@ -1428,6 +1431,7 @@ export class LocksPreviewIdentityStack extends Stack {
               'lambda:DeleteFunction',
               'lambda:GetFunction',
               'lambda:GetFunctionConfiguration',
+              'lambda:GetPolicy',
               'lambda:ListTags',
               'lambda:RemovePermission',
               'lambda:TagResource',
@@ -1446,7 +1450,9 @@ export class LocksPreviewIdentityStack extends Stack {
               'logs:DeleteLogGroup',
               'logs:ListTagsForResource',
               'logs:PutRetentionPolicy',
+              'logs:TagLogGroup',
               'logs:TagResource',
+              'logs:UntagLogGroup',
               'logs:UntagResource',
             ],
             resources: [

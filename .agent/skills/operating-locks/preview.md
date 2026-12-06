@@ -112,8 +112,10 @@ two stacks in one `cdk deploy` command. That skips the wait.
 Run it again after any change to `LocksPreviewDeployRole`,
 `LocksPreviewGitHubRole`, or the preview execution policies. The Preview
 workflow uses those roles as they exist in AWS. A code change does not update
-them. Re-run `deploy:oidc` before adding the `preview` label or re-running a
-failed Preview job.
+them. Re-run `deploy:oidc` before re-running a failed Preview job.
+
+If `LocksPreviewStack` is `ROLLBACK_COMPLETE` or `ROLLBACK_FAILED`, the Preview
+workflow deletes that stack with the deploy role and then creates it again.
 
 ## Deploy
 

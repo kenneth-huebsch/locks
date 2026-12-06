@@ -73,6 +73,29 @@ jobs:
           account="$(aws sts get-caller-identity --query Account --output text)"
           test "$account" = "580956784928"
       - run: npm ci
+      - name: Delete a preview stack that cannot be updated
+        if: steps.config.outputs.action == 'deploy'
+        run: |
+          set -euo pipefail
+          status="$(aws cloudformation describe-stacks --stack-name LocksPreviewStack --query 'Stacks[0].StackStatus' --output text 2>/dev/null || true)"
+          case "${status}" in
+            ROLLBACK_COMPLETE|ROLLBACK_FAILED|DELETE_FAILED)
+              echo "Deleting LocksPreviewStack (${status}) before deploy"
+              creds="$(aws sts assume-role --role-arn arn:aws:iam::580956784928:role/LocksPreviewDeployRole --role-session-name preview-stack-cleanup --query Credentials --output json)"
+              export AWS_ACCESS_KEY_ID="$(echo "${creds}" | jq -r .AccessKeyId)"
+              export AWS_SECRET_ACCESS_KEY="$(echo "${creds}" | jq -r .SecretAccessKey)"
+              export AWS_SESSION_TOKEN="$(echo "${creds}" | jq -r .SessionToken)"
+              aws cloudformation delete-stack --stack-name LocksPreviewStack
+              aws cloudformation wait stack-delete-complete --stack-name LocksPreviewStack
+              unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+              ;;
+            "")
+              echo "LocksPreviewStack does not exist"
+              ;;
+            *)
+              echo "LocksPreviewStack is ${status}"
+              ;;
+          esac
       - name: Deploy preview stack
         if: steps.config.outputs.action == 'deploy'
         env:
