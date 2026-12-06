@@ -159,8 +159,10 @@ Presets:
 | After Super Bowl | 2026-02-09T18:00:00Z |
 
 Set a preset, make or skip picks, then **Grade now**. Grading uses that clock
-for burns and for whether a kickoff has passed. Other players' picks stay
-hidden until the clock is at or after that game's kickoff.
+for whether a kickoff has passed and for copying a final score. A missed
+pick burns when the clock reaches kickoff, so the burn line shows before
+Grade now. Other players' picks stay hidden until the clock is at or after
+that game's kickoff.
 
 A round is shown only after the previous one is complete. Complete means the
 slate has every game for that round (6 Wild Card, 4 Divisional, 2 Conference,
@@ -175,10 +177,12 @@ Divisional appears above it. Conference and the Super Bowl follow the same
 way.
 
 Once a game is scored (final, with a score, and four hours past kickoff),
-each pick line is `Name · Team · value`. A correct line is green and a wrong
-line is red. A burn stays dashed red and reads `Name · Missed · value`. The
-words Correct, Incorrect, and Burned are only in the accessible name. Lines
-for games that are not scored yet keep their earlier wording. The app has
+each pick line is `Name · Abbr · value`, using the stored ESPN abbreviation.
+Every scored label uses the same shape, border, and weight. A correct line
+is green (`green-950` on `green-100`). A wrong line and a burn both use the
+same plain red (`red-950` on `red-100`). A burn reads `Name · Missed · value`.
+The words Correct, Incorrect, and Burned are only in the accessible name.
+Lines for games that are not scored yet keep their earlier wording. The app has
 one light theme. An unchanged saved pick keeps Update
 pick gray until the team or the value on that card actually changes. Discard
 sits next to Update pick only while the card differs from the saved pick,

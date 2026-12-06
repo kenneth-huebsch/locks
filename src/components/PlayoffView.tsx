@@ -224,10 +224,14 @@ function pickTone(pick: PlayoffPick, scored: boolean): PickTone | null {
   return null;
 }
 
+const SCORED_LABEL =
+  'inline-block rounded border px-2 py-1 text-sm font-semibold';
+const CORRECT_LABEL = `${SCORED_LABEL} border-green-950 bg-green-100 text-green-950`;
+const INCORRECT_LABEL = `${SCORED_LABEL} border-red-950 bg-red-100 text-red-950`;
 const PICK_TONE_CLASS: Record<PickTone, string> = {
-  correct: 'bg-green-100 text-green-950',
-  incorrect: 'bg-red-100 text-red-950',
-  burned: 'border border-dashed border-red-800 bg-red-50 text-red-950',
+  correct: CORRECT_LABEL,
+  incorrect: INCORRECT_LABEL,
+  burned: INCORRECT_LABEL,
 };
 
 const PICK_TONE_LABEL: Record<PickTone, string> = {
@@ -353,7 +357,7 @@ function PlayoffGameCard({
       </p>
 
       {locked ? (
-        <LockedPick name={viewerName} pick={myPick} scored={scored} />
+        <LockedPick game={game} name={viewerName} pick={myPick} scored={scored} />
       ) : (
         <form
           className="mt-4 space-y-3"
@@ -437,7 +441,7 @@ function PlayoffGameCard({
             if (tone) {
               return (
                 <li key={pick.playerId}>
-                  <ScoredPickLine name={name} pick={pick} tone={tone} />
+                  <ScoredPickLine game={game} name={name} pick={pick} tone={tone} />
                 </li>
               );
             }
@@ -456,29 +460,44 @@ function PlayoffGameCard({
   );
 }
 
-function scoredPickText(name: string, pick: PlayoffPick, tone: PickTone): string {
+function teamAbbreviation(game: PlayoffGame, teamName: string): string {
+  if (teamName === game.awayTeam && game.awayAbbr.length > 0) {
+    return game.awayAbbr;
+  }
+  if (teamName === game.homeTeam && game.homeAbbr.length > 0) {
+    return game.homeAbbr;
+  }
+  return teamName;
+}
+
+function scoredPickText(
+  name: string,
+  pick: PlayoffPick,
+  tone: PickTone,
+  game: PlayoffGame,
+): string {
   if (tone === 'burned') {
     return `${name} · Missed · ${pick.confidence}`;
   }
-  return `${name} · ${pick.pickedTeam} · ${pick.confidence}`;
+  return `${name} · ${teamAbbreviation(game, pick.pickedTeam)} · ${pick.confidence}`;
 }
 
 function ScoredPickLine({
+  game,
   name,
   pick,
   tone,
-  className = '',
 }: {
+  game: PlayoffGame;
   name: string;
   pick: PlayoffPick;
   tone: PickTone;
-  className?: string;
 }) {
-  const visible = scoredPickText(name, pick, tone);
+  const visible = scoredPickText(name, pick, tone, game);
   return (
     <span
       aria-label={`${visible}. ${PICK_TONE_LABEL[tone]}`}
-      className={`inline-block rounded px-2 py-1 text-sm font-semibold ${PICK_TONE_CLASS[tone]} ${className}`}
+      className={PICK_TONE_CLASS[tone]}
     >
       {visible}
     </span>
@@ -486,10 +505,12 @@ function ScoredPickLine({
 }
 
 function LockedPick({
+  game,
   name,
   pick,
   scored,
 }: {
+  game: PlayoffGame;
   name: string;
   pick?: PlayoffPick;
   scored: boolean;
@@ -501,7 +522,7 @@ function LockedPick({
   if (tone) {
     return (
       <p className="mt-3">
-        <ScoredPickLine name={name} pick={pick} tone={tone} />
+        <ScoredPickLine game={game} name={name} pick={pick} tone={tone} />
       </p>
     );
   }

@@ -389,12 +389,26 @@ describe('PlayoffView', () => {
       />,
     );
 
-    const mine = screen.getByText('Kenny · Buffalo Bills · 13');
-    expect(mine).toHaveClass('bg-green-100', 'text-green-950');
-    expect(mine).toHaveAccessibleName('Kenny · Buffalo Bills · 13. Correct');
-    const jack = screen.getByText('Jack · Jacksonville Jaguars · 8');
-    expect(jack).toHaveClass('bg-red-100', 'text-red-950');
-    expect(jack).toHaveAccessibleName('Jack · Jacksonville Jaguars · 8. Incorrect');
+    const mine = screen.getByText('Kenny · BUF · 13');
+    expect(mine).toHaveClass(
+      'rounded',
+      'border',
+      'border-green-950',
+      'bg-green-100',
+      'text-green-950',
+      'font-semibold',
+    );
+    expect(mine).toHaveAccessibleName('Kenny · BUF · 13. Correct');
+    const jack = screen.getByText('Jack · JAX · 8');
+    expect(jack).toHaveClass(
+      'rounded',
+      'border',
+      'border-red-950',
+      'bg-red-100',
+      'text-red-950',
+      'font-semibold',
+    );
+    expect(jack).toHaveAccessibleName('Jack · JAX · 8. Incorrect');
     expect(screen.queryByText('Correct')).not.toBeInTheDocument();
     expect(screen.queryByText('Incorrect')).not.toBeInTheDocument();
     expect(screen.queryByText(/pts/)).not.toBeInTheDocument();
@@ -424,7 +438,16 @@ describe('PlayoffView', () => {
     );
 
     const burned = screen.getByText('Kenny · Missed · 1');
-    expect(burned).toHaveClass('border-dashed', 'bg-red-50', 'text-red-950');
+    expect(burned).toHaveClass(
+      'rounded',
+      'border',
+      'border-red-950',
+      'bg-red-100',
+      'text-red-950',
+      'font-semibold',
+    );
+    expect(burned.className).toBe(jack.className);
+    expect(burned).not.toHaveClass('border-dashed');
     expect(burned).toHaveAccessibleName('Kenny · Missed · 1. Burned');
     expect(screen.queryByText('Burned')).not.toBeInTheDocument();
   });
