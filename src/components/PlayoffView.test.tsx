@@ -389,11 +389,15 @@ describe('PlayoffView', () => {
       />,
     );
 
-    expect(screen.getByText(/Correct/)).toHaveClass('bg-green-100', 'text-green-950');
-    expect(screen.getByText(/Jack: Jacksonville Jaguars · 8 · 0 pts · Incorrect/)).toHaveClass(
-      'bg-red-100',
-      'text-red-950',
-    );
+    const mine = screen.getByText('Kenny · Buffalo Bills · 13');
+    expect(mine).toHaveClass('bg-green-100', 'text-green-950');
+    expect(mine).toHaveAccessibleName('Kenny · Buffalo Bills · 13. Correct');
+    const jack = screen.getByText('Jack · Jacksonville Jaguars · 8');
+    expect(jack).toHaveClass('bg-red-100', 'text-red-950');
+    expect(jack).toHaveAccessibleName('Jack · Jacksonville Jaguars · 8. Incorrect');
+    expect(screen.queryByText('Correct')).not.toBeInTheDocument();
+    expect(screen.queryByText('Incorrect')).not.toBeInTheDocument();
+    expect(screen.queryByText(/pts/)).not.toBeInTheDocument();
 
     rerender(
       <PlayoffView
@@ -419,10 +423,9 @@ describe('PlayoffView', () => {
       />,
     );
 
-    expect(screen.getByText(/Missed — burned 1 for 0 · Burned/)).toHaveClass(
-      'border-dashed',
-      'bg-red-50',
-      'text-red-950',
-    );
+    const burned = screen.getByText('Kenny · Missed · 1');
+    expect(burned).toHaveClass('border-dashed', 'bg-red-50', 'text-red-950');
+    expect(burned).toHaveAccessibleName('Kenny · Missed · 1. Burned');
+    expect(screen.queryByText('Burned')).not.toBeInTheDocument();
   });
 });

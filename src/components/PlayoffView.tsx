@@ -178,6 +178,7 @@ export function PlayoffView({
                     now={effectiveNow}
                     onSubmit={onSubmit}
                     names={playoff.standings}
+                    viewerName={playerName(userSub, playoff.standings)}
                     opponentsPicked={playoff.opponentsPicked
                       .filter((pick) => pick.gameId === game.id)
                       .map((pick) => pick.playerId)}
@@ -281,6 +282,7 @@ function PlayoffGameCard({
   otherPicks,
   opponentsPicked = [],
   names = [],
+  viewerName,
   choices,
   now,
   onSubmit,
@@ -290,6 +292,7 @@ function PlayoffGameCard({
   otherPicks: PlayoffPick[];
   opponentsPicked?: readonly string[];
   names?: readonly { playerId: string; displayName?: string }[];
+  viewerName: string;
   choices: number[];
   now: Date;
   onSubmit: (input: SubmitPlayoffPickRequest) => Promise<void>;
@@ -350,7 +353,7 @@ function PlayoffGameCard({
       </p>
 
       {locked ? (
-        <LockedPick pick={myPick} scored={scored} />
+        <LockedPick name={viewerName} pick={myPick} scored={scored} />
       ) : (
         <form
           className="mt-4 space-y-3"
@@ -430,23 +433,20 @@ function PlayoffGameCard({
           ))}
           {otherPicks.map((pick) => {
             const tone = pickTone(pick, scored);
+            const name = playerName(pick.playerId, names);
+            if (tone) {
+              return (
+                <li key={pick.playerId}>
+                  <ScoredPickLine name={name} pick={pick} tone={tone} />
+                </li>
+              );
+            }
             return (
               <li key={pick.playerId}>
-                <span
-                  className={
-                    tone
-                      ? `inline-block rounded px-2 py-1 text-sm font-semibold ${PICK_TONE_CLASS[tone]}`
-                      : undefined
-                  }
-                >
-                  {playerName(pick.playerId, names)}:{' '}
-                  {pick.burned
-                    ? `missed, burned ${pick.confidence}`
-                    : `${pick.pickedTeam} · ${pick.confidence}`}
-                  {pick.result === 'win' ? ` · ${pick.points} pts` : ''}
-                  {pick.result === 'loss' || pick.result === 'miss' ? ' · 0 pts' : ''}
-                  {tone ? ` · ${PICK_TONE_LABEL[tone]}` : ''}
-                </span>
+                {name}:{' '}
+                {pick.burned
+                  ? `missed, burned ${pick.confidence}`
+                  : `${pick.pickedTeam} · ${pick.confidence}`}
               </li>
             );
           })}
@@ -456,19 +456,59 @@ function PlayoffGameCard({
   );
 }
 
-function LockedPick({ pick, scored }: { pick?: PlayoffPick; scored: boolean }) {
+function scoredPickText(name: string, pick: PlayoffPick, tone: PickTone): string {
+  if (tone === 'burned') {
+    return `${name} · Missed · ${pick.confidence}`;
+  }
+  return `${name} · ${pick.pickedTeam} · ${pick.confidence}`;
+}
+
+function ScoredPickLine({
+  name,
+  pick,
+  tone,
+  className = '',
+}: {
+  name: string;
+  pick: PlayoffPick;
+  tone: PickTone;
+  className?: string;
+}) {
+  const visible = scoredPickText(name, pick, tone);
+  return (
+    <span
+      aria-label={`${visible}. ${PICK_TONE_LABEL[tone]}`}
+      className={`inline-block rounded px-2 py-1 text-sm font-semibold ${PICK_TONE_CLASS[tone]} ${className}`}
+    >
+      {visible}
+    </span>
+  );
+}
+
+function LockedPick({
+  name,
+  pick,
+  scored,
+}: {
+  name: string;
+  pick?: PlayoffPick;
+  scored: boolean;
+}) {
   if (!pick) {
     return <p className="mt-3 text-sm text-slate-600">No pick before kickoff.</p>;
   }
   const tone = pickTone(pick, scored);
-  const toneClass = tone
-    ? `inline-block rounded px-2 py-1 text-sm font-semibold ${PICK_TONE_CLASS[tone]}`
-    : 'text-sm font-semibold text-blue-950';
+  if (tone) {
+    return (
+      <p className="mt-3">
+        <ScoredPickLine name={name} pick={pick} tone={tone} />
+      </p>
+    );
+  }
   if (pick.burned) {
     return (
-      <p className={`mt-3 ${toneClass}`}>
+      <p className="mt-3 text-sm font-semibold text-slate-700">
         Missed — burned {pick.confidence} for 0
-        {tone ? ` · ${PICK_TONE_LABEL[tone]}` : ''}
       </p>
     );
   }
@@ -479,9 +519,8 @@ function LockedPick({ pick, scored }: { pick?: PlayoffPick; scored: boolean }) {
         ? '0 pts'
         : 'pending';
   return (
-    <p className={`mt-3 ${toneClass}`}>
+    <p className="mt-3 text-sm font-semibold text-blue-950">
       {pick.pickedTeam} · {pick.confidence} · {outcome}
-      {tone ? ` · ${PICK_TONE_LABEL[tone]}` : ''}
     </p>
   );
 }

@@ -174,10 +174,12 @@ only Wild Card. After Wild Card is graded and the clock is past those games,
 Divisional appears above it. Conference and the Super Bowl follow the same
 way.
 
-Once a game is scored (final, with a score, and four hours past kickoff), a
-correct pick is green, an incorrect pick is red, and a burned value uses a
-dashed red zero treatment. Other players' revealed picks use the same
-colors. The app has one light theme. An unchanged saved pick keeps Update
+Once a game is scored (final, with a score, and four hours past kickoff),
+each pick line is `Name · Team · value`. A correct line is green and a wrong
+line is red. A burn stays dashed red and reads `Name · Missed · value`. The
+words Correct, Incorrect, and Burned are only in the accessible name. Lines
+for games that are not scored yet keep their earlier wording. The app has
+one light theme. An unchanged saved pick keeps Update
 pick gray until the team or the value on that card actually changes. Discard
 sits next to Update pick only while the card differs from the saved pick,
 and it restores those saved values in the browser without calling the API.
