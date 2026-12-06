@@ -935,6 +935,118 @@ describe('LocksPreviewIdentityStack', () => {
     expect(json).not.toContain('table/locks/');
   });
 
+  it('matches the production deploy role path for bootstrap, assets, and destroy', () => {
+    const statements = inlineRoleStatements(template, 'LocksPreviewDeployRole');
+    const actions = statements.flatMap(({ Action }) => toArray(Action));
+    const version = statements.find(({ Sid }) => Sid === 'ReadBootstrapVersion');
+    const assets = statements.find(({ Sid }) => Sid === 'ReadBootstrap');
+    const assume = statements.find(({ Sid }) => Sid === 'AssumePublishAndLookup');
+    const deleteStack = statements.find(({ Action }) =>
+      toArray(Action).includes('cloudformation:DeleteStack'),
+    );
+    const createChangeSet = statements.find(({ Action }) =>
+      toArray(Action).includes('cloudformation:CreateChangeSet'),
+    );
+    const passRole = statements.find(({ Action }) =>
+      toArray(Action).includes('iam:PassRole'),
+    );
+
+    expect(version).toMatchObject({
+      Action: ['ssm:GetParameter', 'ssm:GetParameters'],
+      Resource:
+        'arn:aws:ssm:us-east-1:580956784928:parameter/cdk-bootstrap/hnb659fds/version',
+    });
+    expect(assets).toBeDefined();
+    expect(assume).toBeDefined();
+    if (!assets || !assume) {
+      return;
+    }
+    expect(toArray(assets.Resource)).toEqual(
+      expect.arrayContaining([
+        'arn:aws:s3:::cdk-hnb659fds-assets-580956784928-us-east-1',
+        'arn:aws:s3:::cdk-hnb659fds-assets-580956784928-us-east-1/*',
+      ]),
+    );
+    expect(toArray(assume.Resource)).toEqual(
+      expect.arrayContaining([
+        'arn:aws:iam::580956784928:role/cdk-hnb659fds-file-publishing-role-580956784928-us-east-1',
+        'arn:aws:iam::580956784928:role/cdk-hnb659fds-image-publishing-role-580956784928-us-east-1',
+        'arn:aws:iam::580956784928:role/cdk-hnb659fds-lookup-role-580956784928-us-east-1',
+      ]),
+    );
+    expect(deleteStack?.Condition).toBeUndefined();
+    expect(createChangeSet).toMatchObject({
+      Condition: {
+        StringEquals: {
+          'cloudformation:RoleArn':
+            'arn:aws:iam::580956784928:role/LocksPreviewCloudFormationExecutionRole',
+        },
+      },
+    });
+    expect(passRole).toMatchObject({
+      Resource:
+        'arn:aws:iam::580956784928:role/LocksPreviewCloudFormationExecutionRole',
+      Condition: {
+        StringEquals: {
+          'iam:PassedToService': 'cloudformation.amazonaws.com',
+        },
+      },
+    });
+    expect(actions).toEqual(
+      expect.arrayContaining([
+        'sts:GetCallerIdentity',
+        'cloudformation:ExecuteChangeSet',
+        'cloudformation:UpdateStack',
+      ]),
+    );
+
+    const execution = managedPolicyStatements(template);
+    expect(
+      execution.LocksPreviewCloudFormationExecutionPolicy.flatMap(({ Action }) =>
+        toArray(Action),
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        'lambda:InvokeFunction',
+        'cloudfront:ListTagsForResource',
+        's3:GetObject',
+        'apigateway:POST',
+        'cognito-idp:CreateUserPool',
+        'cognito-idp:CreateUserPoolDomain',
+        'dynamodb:CreateTable',
+        'logs:CreateLogGroup',
+      ]),
+    );
+    expect(
+      execution.LocksPreviewIamExecutionPolicy.flatMap(({ Action }) =>
+        toArray(Action),
+      ),
+    ).toContain('iam:ListRolePolicies');
+    expect(
+      execution.LocksPreviewRuntimeBoundary.flatMap(({ Action }) =>
+        toArray(Action),
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        's3:ListBucketVersions',
+        's3:DeleteObjectVersion',
+        'dynamodb:PutItem',
+      ]),
+    );
+
+    const github = inlineRoleStatements(template, 'LocksPreviewGitHubRole');
+    expect(github.flatMap(({ Action }) => toArray(Action))).toEqual(
+      expect.arrayContaining([
+        'sts:AssumeRole',
+        'dynamodb:PutItem',
+        'cognito-idp:AdminCreateUser',
+        'cognito-idp:UpdateUserPoolClient',
+        's3:PutObject',
+        'cloudfront:CreateInvalidation',
+      ]),
+    );
+  });
+
   it('keeps the preview policies within the IAM size limit', () => {
     const policies = managedPolicyStatements(template);
     expect(Object.keys(policies).sort()).toEqual([

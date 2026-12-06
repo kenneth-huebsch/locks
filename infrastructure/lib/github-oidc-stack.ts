@@ -1266,8 +1266,10 @@ export class LocksPreviewIdentityStack extends Stack {
           sid: 'PreviewSite',
           actions: [
             's3:DeleteObject',
+            's3:DeleteObjectVersion',
             's3:GetObject',
             's3:ListBucket',
+            's3:ListBucketVersions',
             's3:PutObject',
           ],
           resources: [
@@ -1350,6 +1352,7 @@ export class LocksPreviewIdentityStack extends Stack {
               'cloudfront:DeleteFunction',
               'cloudfront:DescribeFunction',
               'cloudfront:GetFunction',
+              'cloudfront:ListTagsForResource',
               'cloudfront:PublishFunction',
               'cloudfront:TagResource',
               'cloudfront:UntagResource',
@@ -1481,6 +1484,13 @@ export class LocksPreviewIdentityStack extends Stack {
             ],
           }),
           new PolicyStatement({
+            sid: 'InvokeCustomResources',
+            actions: ['lambda:InvokeFunction'],
+            resources: [
+              `arn:aws:lambda:${TARGET_REGION}:${TARGET_ACCOUNT}:function:LocksPreviewStack-*`,
+            ],
+          }),
+          new PolicyStatement({
             sid: 'BootstrapVersion',
             actions: ['ssm:GetParameters'],
             resources: [
@@ -1515,6 +1525,7 @@ export class LocksPreviewIdentityStack extends Stack {
             'iam:GetRole',
             'iam:GetRolePolicy',
             'iam:ListAttachedRolePolicies',
+            'iam:ListRolePolicies',
             'iam:PutRolePolicy',
             'iam:TagRole',
             'iam:UntagRole',
@@ -1590,11 +1601,15 @@ export class LocksPreviewIdentityStack extends Stack {
       new PolicyStatement({
         sid: 'ReadPreviewStack',
         actions: [
+          'cloudformation:ContinueUpdateRollback',
+          'cloudformation:DeleteStack',
           'cloudformation:DescribeStackEvents',
           'cloudformation:DescribeStackResources',
           'cloudformation:DescribeStacks',
           'cloudformation:GetTemplate',
           'cloudformation:GetTemplateSummary',
+          'cloudformation:RollbackStack',
+          'cloudformation:UpdateTerminationProtection',
         ],
         resources: [
           `arn:aws:cloudformation:${TARGET_REGION}:${TARGET_ACCOUNT}:stack/LocksPreviewStack/*`,
@@ -1605,19 +1620,16 @@ export class LocksPreviewIdentityStack extends Stack {
       new PolicyStatement({
         sid: 'WritePreviewStackWithRole',
         actions: [
-          'cloudformation:ContinueUpdateRollback',
           'cloudformation:CreateStack',
-          'cloudformation:DeleteStack',
-          'cloudformation:RollbackStack',
           'cloudformation:UpdateStack',
-          'cloudformation:UpdateTerminationProtection',
         ],
         resources: [
           `arn:aws:cloudformation:${TARGET_REGION}:${TARGET_ACCOUNT}:stack/LocksPreviewStack/*`,
         ],
         conditions: {
           StringEquals: {
-            'cloudformation:RoleArn': previewExecutionRole.roleArn,
+            'cloudformation:RoleArn':
+              `arn:aws:iam::${TARGET_ACCOUNT}:role/${PREVIEW_EXECUTION_ROLE_NAME}`,
           },
         },
       }),
@@ -1626,7 +1638,6 @@ export class LocksPreviewIdentityStack extends Stack {
       new PolicyStatement({
         sid: 'PreviewChangeSets',
         actions: [
-          'cloudformation:CreateChangeSet',
           'cloudformation:DeleteChangeSet',
           'cloudformation:DescribeChangeSet',
           'cloudformation:ExecuteChangeSet',
@@ -1639,14 +1650,69 @@ export class LocksPreviewIdentityStack extends Stack {
     );
     previewDeployRole.addToPolicy(
       new PolicyStatement({
+        sid: 'CreatePreviewChangeSetWithRole',
+        actions: ['cloudformation:CreateChangeSet'],
+        resources: [
+          `arn:aws:cloudformation:${TARGET_REGION}:${TARGET_ACCOUNT}:stack/LocksPreviewStack/*`,
+          `arn:aws:cloudformation:${TARGET_REGION}:${TARGET_ACCOUNT}:changeSet/cdk-deploy-change-set/*`,
+        ],
+        conditions: {
+          StringEquals: {
+            'cloudformation:RoleArn':
+              `arn:aws:iam::${TARGET_ACCOUNT}:role/${PREVIEW_EXECUTION_ROLE_NAME}`,
+          },
+        },
+      }),
+    );
+    previewDeployRole.addToPolicy(
+      new PolicyStatement({
         sid: 'PassPreviewExecutionRole',
         actions: ['iam:PassRole'],
-        resources: [previewExecutionRole.roleArn],
+        resources: [
+          `arn:aws:iam::${TARGET_ACCOUNT}:role/${PREVIEW_EXECUTION_ROLE_NAME}`,
+        ],
         conditions: {
           StringEquals: {
             'iam:PassedToService': 'cloudformation.amazonaws.com',
           },
         },
+      }),
+    );
+    previewDeployRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'ReadBootstrap',
+        actions: ['s3:GetBucketLocation', 's3:GetObject', 's3:ListBucket'],
+        resources: [
+          `arn:aws:s3:::cdk-hnb659fds-assets-${TARGET_ACCOUNT}-${TARGET_REGION}`,
+          `arn:aws:s3:::cdk-hnb659fds-assets-${TARGET_ACCOUNT}-${TARGET_REGION}/*`,
+        ],
+      }),
+    );
+    previewDeployRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'ReadBootstrapVersion',
+        actions: ['ssm:GetParameter', 'ssm:GetParameters'],
+        resources: [
+          `arn:aws:ssm:${TARGET_REGION}:${TARGET_ACCOUNT}:parameter/cdk-bootstrap/hnb659fds/version`,
+        ],
+      }),
+    );
+    previewDeployRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'CallerIdentity',
+        actions: ['sts:GetCallerIdentity'],
+        resources: ['*'],
+      }),
+    );
+    previewDeployRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'AssumePublishAndLookup',
+        actions: ['sts:AssumeRole'],
+        resources: [
+          `arn:aws:iam::${TARGET_ACCOUNT}:role/cdk-hnb659fds-file-publishing-role-${TARGET_ACCOUNT}-${TARGET_REGION}`,
+          `arn:aws:iam::${TARGET_ACCOUNT}:role/cdk-hnb659fds-image-publishing-role-${TARGET_ACCOUNT}-${TARGET_REGION}`,
+          `arn:aws:iam::${TARGET_ACCOUNT}:role/cdk-hnb659fds-lookup-role-${TARGET_ACCOUNT}-${TARGET_REGION}`,
+        ],
       }),
     );
     previewGitHubRole.addToPolicy(

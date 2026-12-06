@@ -109,6 +109,12 @@ npm run deploy:oidc
 waits 60 seconds, then deploys `LocksPreviewIdentityStack`. Do not deploy the
 two stacks in one `cdk deploy` command. That skips the wait.
 
+Run it again after any change to `LocksPreviewDeployRole`,
+`LocksPreviewGitHubRole`, or the preview execution policies. The Preview
+workflow uses those roles as they exist in AWS. A code change does not update
+them. Re-run `deploy:oidc` before adding the `preview` label or re-running a
+failed Preview job.
+
 ## Deploy
 
 GitHub only shows **Run workflow** for files that already exist on `main`.
