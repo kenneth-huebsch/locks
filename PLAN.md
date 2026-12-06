@@ -581,9 +581,18 @@ Regular-season winner and the postseason confidence pool:
   `0-3-0`, same as earlier empty weeks.
 - The playoff pool is a separate competition for the same roster. Thirteen
   straight-up games, one use of each confidence value 1–13, editable until
-  kickoff. A correct pick scores its value. A missed kickoff scores 0 and
-  burns the lowest unused value.
+  kickoff. A correct pick scores its value. A missed kickoff burns the
+  lowest unused value for 0 at kickoff, before the game is graded.
+- A final is applied only when the clock is at least four hours past
+  kickoff. A round is complete when it has its full slate (6 Wild Card, 4
+  Divisional, 2 Conference, 1 Super Bowl) and every game is final under that
+  rule. The next round stays hidden until then, newest round on top.
+- Scored lines read `Name · Abbr · value`. Correct is one green chip. Wrong
+  picks and burns share one red chip. A burn reads `Name · Missed · value`.
+  Update pick stays gray until the card changes. Discard restores the saved
+  values without an API call.
 - No operator seed. The next `grade-games` run after Week 18 is final opens
   the pool, ingests ESPN postseason matchups (skipping TBD and the Pro Bowl),
   burns misses, and grades finals. Round labels come from ESPN headlines
-  because the Super Bowl week index is not stable.
+  because the Super Bowl week index is not stable. The preview replay is
+  documented in `.agent/skills/operating-locks/preview.md`.

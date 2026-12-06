@@ -67,6 +67,8 @@ describe('PlayoffView', () => {
     );
 
     expect(screen.getByLabelText('Value 13 still open')).toBeInTheDocument();
+    expect(screen.getByText(/four hours past kickoff/i)).toBeInTheDocument();
+    expect(screen.getByText(/burns for 0 right then/i)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'BUF' }));
     await user.selectOptions(
       screen.getByLabelText('Confidence for BUF at JAX'),

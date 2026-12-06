@@ -106,5 +106,5 @@ const mockEvent = {
 - **Lambda handlers:** Happy path, error cases (not found, unauthorized, validation), DynamoDB mock. Playoff submits also cover the claim transaction, a lost race on the same game, and a burn that already exists.
 - **Pull requests:** `.github/workflows/pull_request.yml` runs `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, and `scripts/synth.sh` on PRs to `main`. It does not assume an AWS role and does not deploy. `deploy.yml` remains the `main` production path.
 - **CDK:** Resource existence, IAM invariants, no wildcard resources, authorizer on routes
-- **Frontend components:** Rendering with props, user interactions, loading/error states
+- **Frontend components:** Rendering with props, user interactions, loading/error states. Playoff view covers Update pick and Discard, round order, and scored labels (`Name · Abbr · value`, one green and one red, burn text `Name · Missed · value` with the result only in the accessible name)
 - **Scripts:** Config generation, deployment order, npm command helpers

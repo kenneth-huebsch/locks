@@ -42,12 +42,12 @@ shared/                  Types and logic shared between frontend and backend
 infrastructure/
   bin/locks.ts          CDK app entrypoint
   lib/
-    locks-app-stack.ts   Application stack (S3, CloudFront, Cognito, API Gateway, Lambda, DynamoDB)
-    github-oidc-stack.ts Foundation stack (OIDC, deploy roles, IAM policies, permissions boundary)
+    locks-app-stack.ts   Application stack (S3, CloudFront, Cognito, API Gateway, Lambda, DynamoDB). `stage: preview` builds LocksPreviewStack
+    github-oidc-stack.ts Foundation stack (OIDC, deploy roles, IAM policies, permissions boundary) and LocksPreviewIdentityStack
   test/                 CDK assertion tests (IAM invariants, resource shape)
 scripts/                Deploy, seed, verify, and config scripts
 docs/                    Data model and handoff documents
-.github/workflows/       pull_request.yml checks PRs; deploy.yml ships LocksAppStack from main
+.github/workflows/       pull_request.yml checks PRs; deploy.yml ships LocksAppStack from main; preview.yml deploys LocksPreviewStack from a labeled PR
 ```
 
 ## Tech Stack

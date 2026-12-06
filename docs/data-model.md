@@ -243,11 +243,24 @@ Straight-up picks do not use The Odds API.
 Pick GSI1: `GSI1PK = PLAYOFF#<year>`, `GSI1SK = PICK#<cognitoSub>#GAME#<eventId>`.
 
 A correct final scores `confidence` points. A wrong final scores 0. A game
-with no pick at kickoff scores 0 and consumes the player's lowest unused
-value (`burned: true`). Values are unique for the whole postseason. The
-runtime boundary cannot delete items, so a changed value releases the old
-claim by setting `gameId` to empty inside the same transaction that claims
-the new value.
+with no pick at kickoff burns immediately: it scores 0 and consumes the
+player's lowest unused value (`burned: true`). Grading does not wait for
+the four-hour final window. A stored ESPN final is copied onto the game
+only once kickoff plus four hours is at or before the clock. Values are
+unique for the whole postseason.
+
+A round is complete when the slate has every game for it (Wild Card 6,
+Divisional 4, Conference 2, Super Bowl 1), each of those games is `final`,
+and the clock is at least four hours past every kickoff. The board shows a
+round only after the previous one is complete. Games in a hidden round
+cannot be picked or burned and do not use a confidence value.
+
+The production runtime boundary cannot delete items, so a changed value
+releases the old claim by setting `gameId` to empty inside the same
+transaction that claims the new value. Preview reset and rewind delete the
+pick and the claim together when `LocksPreviewRuntimeBoundary` allows
+`dynamodb:DeleteItem`. Until that boundary is deployed, a denied delete
+leaves a voided row the next save can replace.
 
 `GET /api/playoffs` returns the caller’s own picks immediately. Other players’
 teams and confidence values are omitted until that game’s kickoff; the

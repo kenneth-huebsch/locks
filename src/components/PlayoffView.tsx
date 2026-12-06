@@ -106,9 +106,11 @@ export function PlayoffView({
       ) : null}
       <p className="mt-4 max-w-xl text-sm text-slate-700">
         Straight up. Each value from 1 to 13 is used once. A correct pick
-        scores that value. Miss kickoff and your lowest unused value burns
-        for 0. You can change a pick until that game starts. Other players'
-        picks stay hidden until kickoff.
+        scores that value. Miss kickoff and the lowest unused value burns
+        for 0 right then. You can change a pick until that game starts. A
+        later round appears only after every game in the previous one is
+        final and four hours past kickoff. Other players' picks stay hidden
+        until kickoff.
       </p>
       {clockLocksEveryGame ? (
         <p

@@ -123,8 +123,8 @@ GitHub only shows **Run workflow** for files that already exist on `main`.
 This workflow is started from the pull request instead.
 
 1. On the PR branch, edit `preview.config.json`. Set `"action"` to `deploy`
-   and put the invite addresses in `"emails"`. The committed file ships with
-   an empty list. Push that commit to the PR branch.
+   and put the invite addresses in `"emails"`. The first address is the
+   seeded regular-season winner. Push that commit to the PR branch.
 2. On the pull request, add the label `preview`.
 
 The workflow checks out that PR’s head commit. Cognito emails each address a

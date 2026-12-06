@@ -120,7 +120,12 @@ The boundary includes scoped `lambda:InvokeFunction` on `LocksAppStack-*` so Eve
   ESPN and has no Odds SSM access. Its table policy can `PutItem` and
   `TransactWriteItems` on `locks` so it can create playoff games and burned
   confidence values. The score schedule is unchanged; playoff sync runs inside
-  those same grade-games invocations.
+  those same grade-games invocations. A miss burns at kickoff. A stored final
+  is applied only when the clock is at least four hours past kickoff. A round
+  is complete when it has its full slate (6, 4, 2, then 1) and every game is
+  final under that four-hour rule. The next round stays hidden until then.
+  Playoff items use new key prefixes on the existing table and the existing
+  GSI1. They do not rewrite week, ATS, or survivor items.
 - Preview is a separate stack, `LocksPreviewStack`, with its own deploy role,
   execution role, and runtime boundary. Those identities are created by
   `LocksPreviewIdentityStack` after `LocksGitHubOidcStack` updates
