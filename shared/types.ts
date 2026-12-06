@@ -159,6 +159,8 @@ export interface PlayoffOpponentPick {
 export interface PlayoffResponse {
   season: number;
   status: PlayoffPoolStatus;
+  /** Server time used for kickoff locks. Preview may substitute the test clock. */
+  now: string;
   games: PlayoffGame[];
   /**
    * The viewer's picks, plus every player's pick on games that have

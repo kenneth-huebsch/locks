@@ -23,6 +23,7 @@ export interface PlayoffViewProps {
   seasonWinners?: SeasonWinner[];
   onSubmit: (input: SubmitPlayoffPickRequest) => Promise<void>;
   now?: Date;
+  preview?: boolean;
 }
 
 function playerName(
@@ -55,8 +56,15 @@ export function PlayoffView({
   userSub,
   seasonWinners = [],
   onSubmit,
-  now = new Date(),
+  now,
+  preview = false,
 }: PlayoffViewProps) {
+  const effectiveNow = now ?? new Date(playoff.now);
+  const scheduled = playoff.games.filter((game) => game.status === 'scheduled');
+  const clockLocksEveryGame =
+    preview &&
+    scheduled.length > 0 &&
+    scheduled.every((game) => hasGameStarted(game.commenceTime, effectiveNow));
   const myPicks = useMemo(
     () => playoff.picks.filter((pick) => pick.playerId === userSub),
     [playoff.picks, userSub],
@@ -101,6 +109,16 @@ export function PlayoffView({
         for 0. You can change a pick until that game starts. Other players'
         picks stay hidden until kickoff.
       </p>
+      {clockLocksEveryGame ? (
+        <p
+          className="mt-4 max-w-xl rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950"
+          role="status"
+        >
+          The preview clock is past these kickoffs, so picks are locked.
+          Choose Before Wild Card above to open the board. Grade now is not
+          required to make picks.
+        </p>
+      ) : null}
 
       {playoff.status === 'complete' && leaderPoints !== undefined ? (
         <p
@@ -159,7 +177,7 @@ export function PlayoffView({
                     game={game}
                     key={game.id}
                     myPick={myPicks.find((pick) => pick.gameId === game.id)}
-                    now={now}
+                    now={effectiveNow}
                     onSubmit={onSubmit}
                     names={playoff.standings}
                     opponentsPicked={playoff.opponentsPicked
@@ -239,10 +257,8 @@ function PlayoffGameCard({
   now: Date;
   onSubmit: (input: SubmitPlayoffPickRequest) => Promise<void>;
 }) {
-  const locked =
-    hasGameStarted(game.commenceTime, now) ||
-    game.status !== 'scheduled' ||
-    myPick?.burned === true;
+  const started = hasGameStarted(game.commenceTime, now);
+  const locked = started || myPick?.burned === true;
   const [team, setTeam] = useState(myPick && !myPick.burned ? myPick.pickedTeam : '');
   const [confidence, setConfidence] = useState(
     myPick && !myPick.burned ? String(myPick.confidence) : '',
@@ -256,7 +272,10 @@ function PlayoffGameCard({
   }, [myPick?.pickedTeam, myPick?.confidence, myPick?.burned]);
 
   const score =
-    game.status === 'final' && game.awayScore !== null && game.homeScore !== null
+    started &&
+    game.status === 'final' &&
+    game.awayScore !== null &&
+    game.homeScore !== null
       ? `${game.awayAbbr} ${game.awayScore}, ${game.homeAbbr} ${game.homeScore}`
       : null;
 

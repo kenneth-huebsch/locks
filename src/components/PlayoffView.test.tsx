@@ -12,6 +12,7 @@ function playoff(overrides: Partial<PlayoffResponse> = {}): PlayoffResponse {
   return {
     season: 2026,
     status: 'open',
+    now: '2027-01-15T18:00:00.000Z',
     games: [
       {
         id: 'sun',
@@ -180,5 +181,48 @@ describe('PlayoffView', () => {
 
     expect(screen.getByText(/Jack: Kansas City Chiefs · 13/)).toBeInTheDocument();
     expect(screen.queryByText('Jack has picked')).not.toBeInTheDocument();
+  });
+
+  it('enables pick and confidence controls when the preview clock is before kickoff', async () => {
+    const user = userEvent.setup();
+    render(
+      <PlayoffView
+        onSubmit={vi.fn()}
+        playoff={playoff({
+          now: '2026-01-09T18:00:00.000Z',
+          games: [
+            {
+              id: 'wc',
+              round: 'wild_card',
+              awayTeam: 'Buffalo Bills',
+              homeTeam: 'Jacksonville Jaguars',
+              awayAbbr: 'BUF',
+              homeAbbr: 'JAX',
+              commenceTime: '2026-01-11T18:00:00.000Z',
+              awayScore: 27,
+              homeScore: 24,
+              status: 'final',
+            },
+          ],
+        })}
+        preview
+        userSub={KENNY_SUB}
+      />,
+    );
+
+    const away = screen.getByRole('button', { name: 'BUF' });
+    const home = screen.getByRole('button', { name: 'JAX' });
+    const confidence = screen.getByLabelText('Confidence for BUF at JAX');
+    const save = screen.getByRole('button', { name: 'Save pick' });
+    expect(away).toBeEnabled();
+    expect(home).toBeEnabled();
+    expect(confidence).toBeEnabled();
+    expect(save).toBeDisabled();
+
+    await user.click(away);
+    await user.selectOptions(confidence, '8');
+
+    expect(save).toBeEnabled();
+    expect(screen.queryByText(/no pick before kickoff/i)).not.toBeInTheDocument();
   });
 });

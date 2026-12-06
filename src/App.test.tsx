@@ -472,4 +472,68 @@ describe('App', () => {
 
     expect(logout).toHaveBeenCalledOnce();
   });
+
+  it('opens an editable playoff board from Before Wild Card without grading', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ now: '2026-01-09T18:00:00.000Z' }), {
+        status: 200,
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const loadPlayoffs = vi.fn().mockResolvedValue({
+      season: 2025,
+      status: 'open',
+      now: '2026-01-09T18:00:00.000Z',
+      games: [
+        {
+          id: 'wc',
+          round: 'wild_card',
+          awayTeam: 'Buffalo Bills',
+          homeTeam: 'Jacksonville Jaguars',
+          awayAbbr: 'BUF',
+          homeAbbr: 'JAX',
+          commenceTime: '2026-01-11T18:00:00.000Z',
+          awayScore: 27,
+          homeScore: 24,
+          status: 'final',
+        },
+      ],
+      picks: [],
+      opponentsPicked: [],
+      standings: [
+        {
+          playerId: KENNY_SUB,
+          points: 0,
+          remainingValues: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
+        },
+      ],
+    });
+
+    render(
+      <App
+        auth={{
+          ...unauthenticatedAuth,
+          isAuthenticated: true,
+          accessToken: 'access-token',
+          userSub: KENNY_SUB,
+        }}
+        listWeeks={vi.fn().mockResolvedValue(weekSummaries)}
+        loadPlayoffs={loadPlayoffs}
+        loadPushVapidKey={vi.fn()}
+        loadStandings={vi.fn().mockResolvedValue(standings)}
+        loadWeek={vi.fn().mockResolvedValue(currentWeek)}
+        savePushSubscription={vi.fn()}
+        stage="preview"
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Before Wild Card' }));
+
+    expect(await screen.findByRole('button', { name: 'BUF' })).toBeEnabled();
+    expect(screen.getByLabelText('Confidence for BUF at JAX')).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Grade now' })).toBeInTheDocument();
+    expect(loadPlayoffs).toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
 });

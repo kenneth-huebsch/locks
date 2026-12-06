@@ -59,6 +59,7 @@ describe('playoffs handler', () => {
 
     expect(response.statusCode).toBe(200);
     expect(body.status).toBe('open');
+    expect(body.now).toBe(NOW.toISOString());
     expect(body.picks).toEqual([
       expect.objectContaining({
         playerId: 'kenny',

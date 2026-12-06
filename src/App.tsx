@@ -57,6 +57,7 @@ type AppView = 'week' | 'overall' | 'playoffs';
 const PENDING_PLAYOFFS: PlayoffResponse = {
   season: 0,
   status: 'pending',
+  now: '2026-01-09T18:00:00.000Z',
   games: [],
   picks: [],
   opponentsPicked: [],
@@ -505,7 +506,18 @@ export function App({
           <PreviewClock
             accessToken={auth.accessToken}
             onChanged={async () => {
-              await refreshPlayoffs();
+              setView('playoffs');
+              setLoadError(undefined);
+              try {
+                setPlayoff(await loadPlayoffs(auth.accessToken!));
+              } catch (error: unknown) {
+                setPlayoff(undefined);
+                setLoadError(
+                  error instanceof Error
+                    ? error.message
+                    : 'Unable to load playoffs',
+                );
+              }
             }}
           />
         ) : null}
@@ -525,6 +537,7 @@ export function App({
             <PlayoffView
               onSubmit={handlePlayoffSubmit}
               playoff={playoff}
+              preview={stage === 'preview'}
               seasonWinners={
                 standings?.regularSeasonComplete ? standings.seasonWinners : []
               }

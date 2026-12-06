@@ -71,11 +71,21 @@ export async function syncPlayoffPool(
   const games = playoffGamesFromEvents(events);
   let gamesUpserted = 0;
   for (const game of games) {
+    const kickoff = Date.parse(game.commenceTime);
+    const notYet =
+      Number.isFinite(kickoff) && kickoff > input.now.getTime()
+        ? {
+            ...game,
+            status: 'scheduled' as const,
+            awayScore: null,
+            homeScore: null,
+          }
+        : game;
     const wrote = await upsertPlayoffGame(
       input.dynamoClient,
       input.tableName,
       input.season,
-      game,
+      notYet,
       nowIso,
     );
     if (wrote) {

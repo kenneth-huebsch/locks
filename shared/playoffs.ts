@@ -161,9 +161,9 @@ export function isPlayoffGameLocked(
   game: Pick<PlayoffGame, 'commenceTime' | 'status'>,
   now: Date,
 ): boolean {
-  if (game.status === 'final' || game.status === 'in_progress') {
-    return true;
-  }
+  // Kickoff time is the lock. A preview clock can sit before a game ESPN
+  // has already finished, and that game must stay editable until the clock
+  // reaches its kickoff.
   const kickoff = Date.parse(game.commenceTime);
   return Number.isFinite(kickoff) && kickoff <= now.getTime();
 }

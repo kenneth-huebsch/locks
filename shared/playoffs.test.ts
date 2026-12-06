@@ -192,13 +192,25 @@ describe('edit-until-kickoff locking', () => {
     ).toBe('GAME_STARTED');
   });
 
-  it('locks an in-progress game even if the stored kickoff is still ahead', () => {
+  it('keeps a finished game editable until the clock reaches its kickoff', () => {
+    const finished = game('g1', '2027-01-16T21:00:00.000Z', {
+      status: 'final',
+      awayScore: 24,
+      homeScore: 17,
+    });
+    const before = new Date('2027-01-16T20:00:00.000Z');
+    expect(isPlayoffGameLocked(finished, before)).toBe(false);
     expect(
-      isPlayoffGameLocked(
-        game('g1', '2027-01-16T21:00:00.000Z', { status: 'in_progress' }),
-        new Date('2027-01-16T20:00:00.000Z'),
-      ),
-    ).toBe(true);
+      validatePlayoffSubmission({
+        status: 'open',
+        game: finished,
+        existingPicks: [],
+        gameId: 'g1',
+        pickedTeam: 'Buffalo Bills',
+        confidence: 7,
+        now: before,
+      }),
+    ).toBeNull();
   });
 });
 

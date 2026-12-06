@@ -131,6 +131,7 @@ export function createPlayoffsHandler(
       const body: PlayoffResponse = {
         season,
         status: pool.status,
+        now: now.toISOString(),
         games: sortGames(pool.games),
         picks: board.picks,
         opponentsPicked: board.opponentsPicked,

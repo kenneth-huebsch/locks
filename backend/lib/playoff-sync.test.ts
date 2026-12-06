@@ -148,7 +148,7 @@ describe('syncPlayoffPool', () => {
       season: 2026,
       week: 18,
       weekGames: [{ status: 'final' }],
-      now: new Date('2026-12-01T00:00:00.000Z'),
+      now: new Date('2027-02-10T00:00:00.000Z'),
       playerIds: ['kenny'],
       loadEvents: async () => fullSlate(),
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
