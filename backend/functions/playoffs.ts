@@ -1,5 +1,6 @@
 import {
   applyMissedBurns,
+  gamesInVisibleRounds,
   playoffBoardForViewer,
   PLAYOFF_ROUNDS,
 } from '../../shared/playoffs.js';
@@ -108,12 +109,8 @@ export function createPlayoffsHandler(
       const ids = previewRoster
         ? previewRoster.map((player) => player.sub)
         : playerIds;
-      const picks = applyMissedBurns(
-        ids,
-        pool.games,
-        pool.picks,
-        now,
-      );
+      const shownGames = gamesInVisibleRounds(pool.games, now);
+      const picks = applyMissedBurns(ids, pool.games, pool.picks, now);
       const board = playoffBoardForViewer(
         viewerId,
         ids,
@@ -132,7 +129,7 @@ export function createPlayoffsHandler(
         season,
         status: pool.status,
         now: now.toISOString(),
-        games: sortGames(pool.games),
+        games: sortGames(shownGames),
         picks: board.picks,
         opponentsPicked: board.opponentsPicked,
         standings: board.standings,

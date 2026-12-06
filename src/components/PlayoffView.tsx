@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   PLAYOFF_CONFIDENCE_VALUES,
   PLAYOFF_ROUND_LABELS,
-  PLAYOFF_ROUNDS,
   confidenceChoices,
+  isPlayoffResultAvailable,
   playoffLeaderIds,
+  visiblePlayoffRounds,
 } from '../../shared/playoffs';
 import type {
   PlayoffGame,
@@ -154,22 +155,19 @@ export function PlayoffView({
 
       <ConfidenceValues picks={myPicks} />
 
-      {playoff.games.length === 0 ? (
-        <p className="mt-8 text-slate-700">
-          Matchups show up here as soon as the NFL sets them. Your values 1
-          through 13 are still open.
-        </p>
-      ) : (
-        PLAYOFF_ROUNDS.map((round) => {
+      {visiblePlayoffRounds(playoff.games, effectiveNow).map((round) => {
           const games = playoff.games.filter((game) => game.round === round);
-          if (games.length === 0) {
-            return null;
-          }
           return (
             <div className="mt-10" key={round}>
               <h3 className="text-lg font-black text-blue-950">
                 {PLAYOFF_ROUND_LABELS[round]}
               </h3>
+              {games.length === 0 ? (
+                <p className="mt-4 text-slate-700">
+                  Matchups show up here as soon as the NFL sets them. Your
+                  values 1 through 13 are still open.
+                </p>
+              ) : (
               <div className="mt-4 space-y-4">
                 {games.map((game) => (
                   <PlayoffGameCard
@@ -190,13 +188,52 @@ export function PlayoffView({
                   />
                 ))}
               </div>
+              )}
             </div>
           );
-        })
-      )}
+        })}
     </section>
   );
 }
+
+function isGameScored(game: PlayoffGame, now: Date): boolean {
+  return (
+    game.status === 'final' &&
+    game.awayScore !== null &&
+    game.homeScore !== null &&
+    isPlayoffResultAvailable(game.commenceTime, now)
+  );
+}
+
+type PickTone = 'correct' | 'incorrect' | 'burned';
+
+function pickTone(pick: PlayoffPick, scored: boolean): PickTone | null {
+  if (!scored) {
+    return null;
+  }
+  if (pick.burned || pick.result === 'miss') {
+    return 'burned';
+  }
+  if (pick.result === 'win') {
+    return 'correct';
+  }
+  if (pick.result === 'loss') {
+    return 'incorrect';
+  }
+  return null;
+}
+
+const PICK_TONE_CLASS: Record<PickTone, string> = {
+  correct: 'bg-green-100 text-green-950',
+  incorrect: 'bg-red-100 text-red-950',
+  burned: 'border border-dashed border-red-800 bg-red-50 text-red-950',
+};
+
+const PICK_TONE_LABEL: Record<PickTone, string> = {
+  correct: 'Correct',
+  incorrect: 'Incorrect',
+  burned: 'Burned',
+};
 
 function ConfidenceValues({ picks }: { picks: readonly PlayoffPick[] }) {
   const used = new Map(
@@ -259,10 +296,11 @@ function PlayoffGameCard({
 }) {
   const started = hasGameStarted(game.commenceTime, now);
   const locked = started || myPick?.burned === true;
-  const [team, setTeam] = useState(myPick && !myPick.burned ? myPick.pickedTeam : '');
-  const [confidence, setConfidence] = useState(
-    myPick && !myPick.burned ? String(myPick.confidence) : '',
-  );
+  const scored = isGameScored(game, now);
+  const savedTeam = myPick && !myPick.burned ? myPick.pickedTeam : '';
+  const savedConfidence = myPick && !myPick.burned ? String(myPick.confidence) : '';
+  const [team, setTeam] = useState(savedTeam);
+  const [confidence, setConfidence] = useState(savedConfidence);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -271,13 +309,11 @@ function PlayoffGameCard({
     setConfidence(myPick && !myPick.burned ? String(myPick.confidence) : '');
   }, [myPick?.pickedTeam, myPick?.confidence, myPick?.burned]);
 
-  const score =
-    started &&
-    game.status === 'final' &&
-    game.awayScore !== null &&
-    game.homeScore !== null
-      ? `${game.awayAbbr} ${game.awayScore}, ${game.homeAbbr} ${game.homeScore}`
-      : null;
+  const unchanged =
+    savedTeam.length > 0 && team === savedTeam && confidence === savedConfidence;
+  const score = scored
+    ? `${game.awayAbbr} ${game.awayScore}, ${game.homeAbbr} ${game.homeScore}`
+    : null;
 
   async function save(): Promise<void> {
     const value = Number(confidence);
@@ -314,7 +350,7 @@ function PlayoffGameCard({
       </p>
 
       {locked ? (
-        <LockedPick pick={myPick} />
+        <LockedPick pick={myPick} scored={scored} />
       ) : (
         <form
           className="mt-4 space-y-3"
@@ -360,11 +396,13 @@ function PlayoffGameCard({
             </select>
           </label>
           <button
-            className="rounded bg-blue-950 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
-            disabled={saving || team.length === 0 || confidence.length === 0}
+            className="rounded bg-blue-950 px-4 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
+            disabled={
+              saving || team.length === 0 || confidence.length === 0 || unchanged
+            }
             type="submit"
           >
-            {myPick ? 'Update pick' : 'Save pick'}
+            {myPick && !myPick.burned ? 'Update pick' : 'Save pick'}
           </button>
           {error ? <p className="text-sm text-red-800">{error}</p> : null}
         </form>
@@ -375,30 +413,47 @@ function PlayoffGameCard({
           {opponentsPicked.map((playerId) => (
             <li key={playerId}>{playerName(playerId, names)} has picked</li>
           ))}
-          {otherPicks.map((pick) => (
-            <li key={pick.playerId}>
-              {playerName(pick.playerId, names)}:{' '}
-              {pick.burned
-                ? `missed, burned ${pick.confidence}`
-                : `${pick.pickedTeam} · ${pick.confidence}`}
-              {pick.result === 'win' ? ` · ${pick.points} pts` : ''}
-              {pick.result === 'loss' || pick.result === 'miss' ? ' · 0 pts' : ''}
-            </li>
-          ))}
+          {otherPicks.map((pick) => {
+            const tone = pickTone(pick, scored);
+            return (
+              <li key={pick.playerId}>
+                <span
+                  className={
+                    tone
+                      ? `inline-block rounded px-2 py-1 text-sm font-semibold ${PICK_TONE_CLASS[tone]}`
+                      : undefined
+                  }
+                >
+                  {playerName(pick.playerId, names)}:{' '}
+                  {pick.burned
+                    ? `missed, burned ${pick.confidence}`
+                    : `${pick.pickedTeam} · ${pick.confidence}`}
+                  {pick.result === 'win' ? ` · ${pick.points} pts` : ''}
+                  {pick.result === 'loss' || pick.result === 'miss' ? ' · 0 pts' : ''}
+                  {tone ? ` · ${PICK_TONE_LABEL[tone]}` : ''}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       ) : null}
     </article>
   );
 }
 
-function LockedPick({ pick }: { pick?: PlayoffPick }) {
+function LockedPick({ pick, scored }: { pick?: PlayoffPick; scored: boolean }) {
   if (!pick) {
     return <p className="mt-3 text-sm text-slate-600">No pick before kickoff.</p>;
   }
+  const tone = pickTone(pick, scored);
+  const toneClass = tone
+    ? `inline-block rounded px-2 py-1 text-sm font-semibold ${PICK_TONE_CLASS[tone]}`
+    : 'text-sm font-semibold text-blue-950';
   if (pick.burned) {
     return (
-      <p className="mt-3 text-sm font-semibold text-slate-700">
+      <p className={`mt-3 ${toneClass}`}>
         Missed — burned {pick.confidence} for 0
+        {tone ? ` · ${PICK_TONE_LABEL[tone]}` : ''}
       </p>
     );
   }
@@ -409,8 +464,9 @@ function LockedPick({ pick }: { pick?: PlayoffPick }) {
         ? '0 pts'
         : 'pending';
   return (
-    <p className="mt-3 text-sm font-semibold text-blue-950">
+    <p className={`mt-3 ${toneClass}`}>
       {pick.pickedTeam} · {pick.confidence} · {outcome}
+      {tone ? ` · ${PICK_TONE_LABEL[tone]}` : ''}
     </p>
   );
 }

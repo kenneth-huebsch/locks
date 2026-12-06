@@ -4,8 +4,11 @@ import {
   confidenceChoices,
   confidenceTaken,
   gradePlayoffPick,
+  gamesInVisibleRounds,
   isPlayoffGameLocked,
   isPlayoffResultAvailable,
+  isPlayoffRoundComplete,
+  visiblePlayoffRounds,
   PLAYOFF_EXPECTED_DURATION_MS,
   planMissedBurns,
   playoffBoardForViewer,
@@ -332,6 +335,91 @@ describe('playoff pick visibility', () => {
       board.standings.find((row) => row.playerId === 'viewer')?.remainingValues,
     ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     expect(board.standings.every((row) => row.points === 0)).toBe(true);
+  });
+});
+
+describe('playoff round visibility', () => {
+  const kickoff = '2027-01-16T18:00:00.000Z';
+  const after = new Date('2027-01-16T22:00:00.000Z');
+
+  function finals(round: PlayoffGame['round'], count: number, start: string) {
+    return Array.from({ length: count }, (_, index) =>
+      game(`${round}-${index}`, start, {
+        round,
+        status: 'final',
+        awayScore: 24,
+        homeScore: 17,
+      }),
+    );
+  }
+
+  it('keeps later rounds hidden until the previous round is final on the clock', () => {
+    const wildCard = finals('wild_card', 6, kickoff);
+    const divisional = finals('divisional', 4, '2027-01-23T18:00:00.000Z');
+    const conference = finals('conference', 2, '2027-01-30T21:00:00.000Z');
+    const superBowl = finals('super_bowl', 1, '2027-02-14T23:30:00.000Z');
+    const all = [...wildCard, ...divisional, ...conference, ...superBowl];
+
+    expect(visiblePlayoffRounds(all, new Date('2027-01-16T21:00:00.000Z'))).toEqual([
+      'wild_card',
+    ]);
+    expect(isPlayoffRoundComplete(all, 'wild_card', after)).toBe(true);
+    expect(visiblePlayoffRounds(all, after).map((round) => round)).toEqual([
+      'divisional',
+      'wild_card',
+    ]);
+    expect(
+      visiblePlayoffRounds(all, new Date('2027-01-23T22:00:00.000Z')),
+    ).toEqual(['conference', 'divisional', 'wild_card']);
+    expect(
+      visiblePlayoffRounds(all, new Date('2027-01-31T02:00:00.000Z')),
+    ).toEqual(['super_bowl', 'conference', 'divisional', 'wild_card']);
+    expect(gamesInVisibleRounds(all, after).some((game) => game.round === 'conference')).toBe(
+      false,
+    );
+  });
+
+  it('does not burn or spend a value on a round that is still hidden', () => {
+    const wildCard = Array.from({ length: 6 }, (_, index) =>
+      game(`wc-${index}`, kickoff, { round: 'wild_card' }),
+    );
+    const divisional = game('div', '2027-01-17T18:00:00.000Z', {
+      round: 'divisional',
+      status: 'final',
+      awayScore: 21,
+      homeScore: 14,
+    });
+    const now = new Date('2027-01-20T18:00:00.000Z');
+    const burns = planMissedBurns([...wildCard, divisional], [pick('div', 13)], now);
+
+    expect(burns.map((burn) => burn.gameId)).toEqual(
+      wildCard.map((game) => game.id),
+    );
+    expect(burns.some((burn) => burn.confidence === 13)).toBe(false);
+    const board = playoffBoardForViewer(
+      'kenny',
+      ['kenny'],
+      [...wildCard, divisional],
+      [pick('div', 13, { points: 13, result: 'win' })],
+      now,
+    );
+    expect(board.picks).toEqual([]);
+    expect(board.standings[0]?.remainingValues).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+    ]);
+    expect(board.standings[0]?.points).toBe(0);
+    expect(
+      validatePlayoffSubmission({
+        status: 'open',
+        game: divisional,
+        slate: [...wildCard, divisional],
+        existingPicks: [],
+        gameId: 'div',
+        pickedTeam: 'Buffalo Bills',
+        confidence: 13,
+        now,
+      }),
+    ).toBe('GAME_NOT_FOUND');
   });
 });
 

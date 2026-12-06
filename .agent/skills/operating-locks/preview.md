@@ -162,6 +162,24 @@ Set a preset, make or skip picks, then **Grade now**. Grading uses that clock
 for burns and for whether a kickoff has passed. Other players' picks stay
 hidden until the clock is at or after that game's kickoff.
 
+A round is shown only after the previous one is complete. Complete means the
+slate has every game for that round (6 Wild Card, 4 Divisional, 2 Conference,
+1 Super Bowl), each game is stored as final, and the clock is at least four
+hours past every kickoff. The same rule uses real time in production. The
+newest open round is listed first. Later rounds stay hidden even when ESPN
+has already published their matchups, and those games cannot be picked or
+burned and do not use a confidence value. In preview, Grade now is what
+writes the finals the clock is allowed to reveal. Before Wild Card shows
+only Wild Card. After Wild Card is graded and the clock is past those games,
+Divisional appears above it. Conference and the Super Bowl follow the same
+way.
+
+Once a game is scored (final, with a score, and four hours past kickoff), a
+correct pick is green, an incorrect pick is red, and a burned value uses a
+dashed red zero treatment. Other players' revealed picks use the same
+colors. The app has one light theme. An unchanged saved pick keeps Update
+pick disabled until the team or the value on that card actually changes.
+
 The status line always shows the stored preview time, including after Grade
 now and a reload. It says the clock uses real time only when no preview time
 is stored. Moving the clock earlier keeps real picks and removes finals,

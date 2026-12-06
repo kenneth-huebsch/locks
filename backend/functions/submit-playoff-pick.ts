@@ -1,4 +1,7 @@
-import { validatePlayoffSubmission } from '../../shared/playoffs.js';
+import {
+  gamesInVisibleRounds,
+  validatePlayoffSubmission,
+} from '../../shared/playoffs.js';
 import {
   type ApiErrorResponse,
   ErrorCodes,
@@ -211,10 +214,15 @@ export function createSubmitPlayoffPickHandler(
         loaded,
         instant,
       );
+      const visibleIds = new Set(
+        gamesInVisibleRounds(pool.games, instant).map((game) => game.id),
+      );
+      const openPicks = picks.filter((pick) => visibleIds.has(pick.gameId));
       const code = validatePlayoffSubmission({
         status: pool.status,
         game: pool.games.find((game) => game.id === request.gameId),
-        existingPicks: picks,
+        slate: pool.games,
+        existingPicks: openPicks,
         gameId: request.gameId,
         pickedTeam: request.pickedTeam,
         confidence: request.confidence,
@@ -239,7 +247,7 @@ export function createSubmitPlayoffPickHandler(
         gameId: request.gameId,
         pickedTeam: request.pickedTeam,
         confidence: request.confidence,
-        existingPicks: picks,
+        existingPicks: openPicks,
         now: clock.now(),
       });
       const response: SubmitPlayoffPickResponse = { pick };

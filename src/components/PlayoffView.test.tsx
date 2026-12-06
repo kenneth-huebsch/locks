@@ -225,4 +225,197 @@ describe('PlayoffView', () => {
     expect(save).toBeEnabled();
     expect(screen.queryByText(/no pick before kickoff/i)).not.toBeInTheDocument();
   });
+
+  it('keeps Update pick disabled until the team or value differs from the saved pick', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <PlayoffView
+        now={NOW}
+        onSubmit={onSubmit}
+        playoff={playoff({
+          picks: [
+            {
+              playerId: KENNY_SUB,
+              gameId: 'sun',
+              pickedTeam: 'Buffalo Bills',
+              confidence: 13,
+              submittedAt: '2027-01-10T12:00:00.000Z',
+              updatedAt: '2027-01-10T12:00:00.000Z',
+              result: 'pending',
+              points: 0,
+              burned: false,
+            },
+          ],
+        })}
+        userSub={KENNY_SUB}
+      />,
+    );
+
+    const update = screen.getByRole('button', { name: 'Update pick' });
+    expect(update).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'JAX' }));
+    expect(update).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'BUF' }));
+    expect(update).toBeDisabled();
+    await user.selectOptions(
+      screen.getByLabelText('Confidence for BUF at JAX'),
+      '12',
+    );
+    expect(update).toBeEnabled();
+    await user.selectOptions(
+      screen.getByLabelText('Confidence for BUF at JAX'),
+      '13',
+    );
+    expect(update).toBeDisabled();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('shows the newest unlocked round on top and hides rounds that are not open yet', () => {
+    const wildCard = Array.from({ length: 6 }, (_, index) => ({
+      id: `wc-${index}`,
+      round: 'wild_card' as const,
+      awayTeam: 'Buffalo Bills',
+      homeTeam: 'Jacksonville Jaguars',
+      awayAbbr: 'BUF',
+      homeAbbr: 'JAX',
+      commenceTime: '2027-01-16T18:00:00.000Z',
+      awayScore: 24,
+      homeScore: 17,
+      status: 'final' as const,
+    }));
+    render(
+      <PlayoffView
+        now={new Date('2027-01-16T22:00:00.000Z')}
+        onSubmit={vi.fn()}
+        playoff={playoff({
+          games: [
+            ...wildCard,
+            {
+              id: 'div',
+              round: 'divisional',
+              awayTeam: 'Kansas City Chiefs',
+              homeTeam: 'Buffalo Bills',
+              awayAbbr: 'KC',
+              homeAbbr: 'BUF',
+              commenceTime: '2027-01-23T18:00:00.000Z',
+              awayScore: null,
+              homeScore: null,
+              status: 'scheduled',
+            },
+            {
+              id: 'sb',
+              round: 'super_bowl',
+              awayTeam: 'Philadelphia Eagles',
+              homeTeam: 'Kansas City Chiefs',
+              awayAbbr: 'PHI',
+              homeAbbr: 'KC',
+              commenceTime: '2027-02-14T23:30:00.000Z',
+              awayScore: null,
+              homeScore: null,
+              status: 'scheduled',
+            },
+          ],
+        })}
+        userSub={KENNY_SUB}
+      />,
+    );
+
+    const headings = screen
+      .getAllByRole('heading', { level: 3 })
+      .map((heading) => heading.textContent);
+    expect(headings.indexOf('Divisional')).toBeGreaterThanOrEqual(0);
+    expect(headings.indexOf('Divisional')).toBeLessThan(headings.indexOf('Wild Card'));
+    expect(screen.queryByRole('heading', { name: 'Super Bowl' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: 'Conference Championships' }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('KC at BUF')).toBeInTheDocument();
+  });
+
+  it('colors a scored pick green, red, or burned, including another player', () => {
+    const game = {
+      id: 'sun',
+      round: 'wild_card' as const,
+      awayTeam: 'Buffalo Bills',
+      homeTeam: 'Jacksonville Jaguars',
+      awayAbbr: 'BUF',
+      homeAbbr: 'JAX',
+      commenceTime: '2027-01-16T18:00:00.000Z',
+      awayScore: 24,
+      homeScore: 17,
+      status: 'final' as const,
+    };
+    const scoredAt = new Date('2027-01-16T22:00:00.000Z');
+    const { rerender } = render(
+      <PlayoffView
+        now={scoredAt}
+        onSubmit={vi.fn()}
+        playoff={playoff({
+          games: [game],
+          picks: [
+            {
+              playerId: KENNY_SUB,
+              gameId: 'sun',
+              pickedTeam: 'Buffalo Bills',
+              confidence: 13,
+              submittedAt: '2027-01-10T12:00:00.000Z',
+              updatedAt: '2027-01-16T22:00:00.000Z',
+              result: 'win',
+              points: 13,
+              burned: false,
+            },
+            {
+              playerId: JACK_SUB,
+              gameId: 'sun',
+              pickedTeam: 'Jacksonville Jaguars',
+              confidence: 8,
+              submittedAt: '2027-01-10T12:00:00.000Z',
+              updatedAt: '2027-01-16T22:00:00.000Z',
+              result: 'loss',
+              points: 0,
+              burned: false,
+            },
+          ],
+        })}
+        userSub={KENNY_SUB}
+      />,
+    );
+
+    expect(screen.getByText(/Correct/)).toHaveClass('bg-green-100', 'text-green-950');
+    expect(screen.getByText(/Jack: Jacksonville Jaguars · 8 · 0 pts · Incorrect/)).toHaveClass(
+      'bg-red-100',
+      'text-red-950',
+    );
+
+    rerender(
+      <PlayoffView
+        now={scoredAt}
+        onSubmit={vi.fn()}
+        playoff={playoff({
+          games: [game],
+          picks: [
+            {
+              playerId: KENNY_SUB,
+              gameId: 'sun',
+              pickedTeam: '',
+              confidence: 1,
+              submittedAt: '2027-01-16T18:00:00.000Z',
+              updatedAt: '2027-01-16T22:00:00.000Z',
+              result: 'miss',
+              points: 0,
+              burned: true,
+            },
+          ],
+        })}
+        userSub={KENNY_SUB}
+      />,
+    );
+
+    expect(screen.getByText(/Missed — burned 1 for 0 · Burned/)).toHaveClass(
+      'border-dashed',
+      'bg-red-50',
+      'text-red-950',
+    );
+  });
 });

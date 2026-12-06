@@ -157,6 +157,60 @@ function compareGames(
   return 0;
 }
 
+/**
+ * A round is complete when every scheduled game in it is final and the clock
+ * is at least four hours past each kickoff. The next round stays hidden until
+ * that is true. A short slate does not count: Wild Card needs 6 games,
+ * Divisional 4, Conference 2, and the Super Bowl 1.
+ */
+export function isPlayoffRoundComplete(
+  games: readonly Pick<PlayoffGame, 'round' | 'status' | 'commenceTime'>[],
+  round: PlayoffRound,
+  now: Date,
+): boolean {
+  const inRound = games.filter((game) => game.round === round);
+  if (inRound.length < EXPECTED_GAMES_BY_ROUND[round]) {
+    return false;
+  }
+  return inRound.every(
+    (game) =>
+      game.status === 'final' && isPlayoffResultAvailable(game.commenceTime, now),
+  );
+}
+
+/**
+ * Rounds the clock has unlocked, newest first. Wild Card is always first in
+ * line. Each later round appears only after the previous one is complete.
+ */
+export function visiblePlayoffRounds(
+  games: readonly Pick<PlayoffGame, 'round' | 'status' | 'commenceTime'>[],
+  now: Date,
+): PlayoffRound[] {
+  const visible: PlayoffRound[] = [];
+  for (const round of PLAYOFF_ROUNDS) {
+    visible.push(round);
+    if (!isPlayoffRoundComplete(games, round, now)) {
+      break;
+    }
+  }
+  return visible.reverse();
+}
+
+export function isPlayoffRoundVisible(
+  games: readonly Pick<PlayoffGame, 'round' | 'status' | 'commenceTime'>[],
+  round: PlayoffRound,
+  now: Date,
+): boolean {
+  return visiblePlayoffRounds(games, now).includes(round);
+}
+
+export function gamesInVisibleRounds<
+  T extends Pick<PlayoffGame, 'round' | 'status' | 'commenceTime'>,
+>(games: readonly T[], now: Date): T[] {
+  const visible = new Set(visiblePlayoffRounds(games, now));
+  return games.filter((game) => visible.has(game.round));
+}
+
 /** A televised NFL game is treated as over four hours after kickoff. */
 export const PLAYOFF_EXPECTED_DURATION_MS = 4 * 60 * 60 * 1000;
 
@@ -226,6 +280,8 @@ export function confidenceChoices(
 export function validatePlayoffSubmission(input: {
   status: PlayoffPoolStatus;
   game: PlayoffGame | undefined;
+  /** Full stored slate. A round that is not visible yet cannot be picked. */
+  slate?: readonly PlayoffGame[];
   existingPicks: readonly PlayoffPick[];
   gameId: string;
   pickedTeam: string;
@@ -239,6 +295,12 @@ export function validatePlayoffSubmission(input: {
     return 'INVALID_CONFIDENCE';
   }
   if (!input.game || input.game.id !== input.gameId) {
+    return 'GAME_NOT_FOUND';
+  }
+  if (
+    input.slate &&
+    !isPlayoffRoundVisible(input.slate, input.game.round, input.now)
+  ) {
     return 'GAME_NOT_FOUND';
   }
   if (isPlayoffGameLocked(input.game, input.now)) {
@@ -266,17 +328,21 @@ export function validatePlayoffSubmission(input: {
  * still unused after earlier misses and real picks.
  */
 export function planMissedBurns(
-  games: readonly Pick<PlayoffGame, 'id' | 'commenceTime'>[],
+  games: readonly Pick<PlayoffGame, 'id' | 'round' | 'commenceTime' | 'status'>[],
   picks: readonly Pick<PlayoffPick, 'gameId' | 'confidence'>[],
   now: Date,
 ): PlannedBurn[] {
   const nowMs = now.getTime();
+  const visibleIds = new Set(
+    gamesInVisibleRounds(games, now).map((game) => game.id),
+  );
   const ordered = [...games]
     .filter((game) => Number.isFinite(Date.parse(game.commenceTime)))
     .sort(compareGames);
-  const pickedGames = new Set(picks.map((pick) => pick.gameId));
+  const countedPicks = picks.filter((pick) => visibleIds.has(pick.gameId));
+  const pickedGames = new Set(countedPicks.map((pick) => pick.gameId));
   const used = new Set(
-    picks.map((pick) => pick.confidence).filter(isPlayoffValue),
+    countedPicks.map((pick) => pick.confidence).filter(isPlayoffValue),
   );
   const burns: PlannedBurn[] = [];
 
@@ -284,6 +350,9 @@ export function planMissedBurns(
     const kickoff = Date.parse(game.commenceTime);
     if (kickoff > nowMs) {
       break;
+    }
+    if (!visibleIds.has(game.id)) {
+      continue;
     }
     if (pickedGames.has(game.id)) {
       continue;
@@ -402,10 +471,13 @@ export function playoffBoardForViewer(
   picks: readonly PlayoffPick[],
   now: Date,
 ): PlayoffViewerBoard {
+  const shown = gamesInVisibleRounds(games, now);
+  const shownIds = new Set(shown.map((game) => game.id));
+  const activePicks = picks.filter((pick) => shownIds.has(pick.gameId));
   const locked = new Set(
-    games.filter((game) => isPlayoffGameLocked(game, now)).map((game) => game.id),
+    shown.filter((game) => isPlayoffGameLocked(game, now)).map((game) => game.id),
   );
-  const visible = picks.filter((pick) => {
+  const visible = activePicks.filter((pick) => {
     const counts =
       isRealPlayoffSelection(pick) ||
       (pick.burned && locked.has(pick.gameId));
@@ -414,7 +486,7 @@ export function playoffBoardForViewer(
     }
     return pick.playerId === viewerId || locked.has(pick.gameId);
   });
-  const opponentsPicked = picks
+  const opponentsPicked = activePicks
     .filter(
       (pick) =>
         pick.playerId !== viewerId &&
@@ -424,7 +496,7 @@ export function playoffBoardForViewer(
     .map((pick) => ({ playerId: pick.playerId, gameId: pick.gameId }));
 
   const standings = playerIds.map((playerId) => {
-    const mine = picks.filter((pick) => pick.playerId === playerId);
+    const mine = activePicks.filter((pick) => pick.playerId === playerId);
     const points = mine
       .filter((pick) => locked.has(pick.gameId))
       .reduce((total, pick) => total + pick.points, 0);
