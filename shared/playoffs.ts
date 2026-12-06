@@ -386,6 +386,10 @@ export interface PlayoffViewerBoard {
   standings: PlayoffStanding[];
 }
 
+function isRealPlayoffSelection(pick: PlayoffPick): boolean {
+  return !pick.burned && pick.pickedTeam.length > 0;
+}
+
 /**
  * Hide other players' teams and confidence values until kickoff.
  * Points count only locked games, and only the viewer gets a list of
@@ -401,11 +405,22 @@ export function playoffBoardForViewer(
   const locked = new Set(
     games.filter((game) => isPlayoffGameLocked(game, now)).map((game) => game.id),
   );
-  const visible = picks.filter(
-    (pick) => pick.playerId === viewerId || locked.has(pick.gameId),
-  );
+  const visible = picks.filter((pick) => {
+    const counts =
+      isRealPlayoffSelection(pick) ||
+      (pick.burned && locked.has(pick.gameId));
+    if (!counts) {
+      return false;
+    }
+    return pick.playerId === viewerId || locked.has(pick.gameId);
+  });
   const opponentsPicked = picks
-    .filter((pick) => pick.playerId !== viewerId && !locked.has(pick.gameId))
+    .filter(
+      (pick) =>
+        pick.playerId !== viewerId &&
+        !locked.has(pick.gameId) &&
+        isRealPlayoffSelection(pick),
+    )
     .map((pick) => ({ playerId: pick.playerId, gameId: pick.gameId }));
 
   const standings = playerIds.map((playerId) => {
@@ -413,11 +428,16 @@ export function playoffBoardForViewer(
     const points = mine
       .filter((pick) => locked.has(pick.gameId))
       .reduce((total, pick) => total + pick.points, 0);
+    const counted = mine.filter(
+      (pick) =>
+        isRealPlayoffSelection(pick) ||
+        (pick.burned && locked.has(pick.gameId)),
+    );
     return {
       playerId,
       points,
       remainingValues:
-        playerId === viewerId ? remainingConfidenceValues(mine) : [],
+        playerId === viewerId ? remainingConfidenceValues(counted) : [],
     };
   });
   standings.sort((left, right) => {

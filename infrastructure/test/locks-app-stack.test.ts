@@ -137,6 +137,7 @@ describe('LocksAppStack', () => {
       AuthorizationType: 'NONE',
       RouteKey: 'GET /api/reminders/incomplete-picks',
     });
+    expect(JSON.stringify(template.toJSON())).not.toContain('/api/preview/');
   });
 
   it('creates an incomplete-picks Lambda with table and SSM read access', () => {

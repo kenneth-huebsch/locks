@@ -1,11 +1,17 @@
 import {
+  DeleteCommand,
   GetCommand,
   PutCommand,
   QueryCommand,
   TransactWriteCommand,
   UpdateCommand,
 } from '@aws-sdk/lib-dynamodb';
-import type { PostseasonEventInput } from '../../shared/playoffs.js';
+import {
+  playoffBoardForViewer,
+  type PostseasonEventInput,
+} from '../../shared/playoffs.js';
+import type { PlayoffGame, PlayoffPick } from '../../shared/types.js';
+import { loadPlayerPlayoffPicks, rewindPlayoffToClock } from './playoff-store.js';
 import { syncPlayoffPool } from './playoff-sync.js';
 
 const NOW = new Date('2027-01-20T12:00:00.000Z');
@@ -223,11 +229,173 @@ describe('syncPlayoffPool', () => {
       awayScore: null,
       homeScore: null,
     });
-    expect(items.get('PLAYER#kenny|PLAYOFFPICK#2025#GAME#wc-1')).toMatchObject({
+    expect(items.get('PLAYER#kenny|PLAYOFFPICK#2025#GAME#wc-1')).toBeUndefined();
+  });
+
+  it('drops burns after a full graded run is rewound and keeps a real pick', async () => {
+    const { send, items } = memoryDynamo();
+    const afterSuperBowl = new Date('2027-02-10T18:00:00.000Z');
+    const beforeWildCard = new Date('2027-01-09T18:00:00.000Z');
+    items.set('PLAYER#qa|PLAYOFFPICK#2026#GAME#wc-0', {
+      PK: 'PLAYER#qa',
+      SK: 'PLAYOFFPICK#2026#GAME#wc-0',
+      GSI1PK: 'PLAYOFF#2026',
+      GSI1SK: 'PICK#qa#GAME#wc-0',
+      playerId: 'qa',
+      gameId: 'wc-0',
+      pickedTeam: 'Buffalo Bills',
+      confidence: 13,
+      submittedAt: '2027-01-10T12:00:00.000Z',
+      updatedAt: '2027-01-10T12:00:00.000Z',
+      result: 'win',
+      points: 13,
       burned: false,
-      result: 'pending',
-      points: 0,
     });
+
+    await syncPlayoffPool({
+      dynamoClient: { send } as never,
+      tableName: 'locks',
+      season: 2026,
+      week: 18,
+      weekGames: [{ status: 'final' }],
+      now: afterSuperBowl,
+      playerIds: ['kenneth', 'qa'],
+      loadEvents: async () => fullSlate(),
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+
+    const burnedBeforeRewind = [...items.values()].filter(
+      (item) => item.burned === true,
+    );
+    expect(burnedBeforeRewind.length).toBeGreaterThan(0);
+    expect(burnedBeforeRewind.some((item) => item.playerId === 'kenneth')).toBe(
+      true,
+    );
+
+    await syncPlayoffPool({
+      dynamoClient: { send } as never,
+      tableName: 'locks',
+      season: 2026,
+      week: 18,
+      weekGames: [{ status: 'final' }],
+      now: beforeWildCard,
+      playerIds: ['kenneth', 'qa'],
+      loadEvents: async () => fullSlate(),
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+
+    const picks = storedPicks(items);
+    expect(picks.filter((pick) => pick.burned || pick.pickedTeam.length === 0)).toEqual(
+      [],
+    );
+    expect(picks.filter((pick) => pick.playerId === 'kenneth')).toEqual([]);
+    expect(picks).toEqual([
+      expect.objectContaining({
+        playerId: 'qa',
+        gameId: 'wc-0',
+        pickedTeam: 'Buffalo Bills',
+        confidence: 13,
+        result: 'pending',
+        points: 0,
+        burned: false,
+      }),
+    ]);
+    expect(
+      [...items.values()].filter((item) => String(item.SK).startsWith('GAME#')),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ status: 'scheduled', awayScore: null, homeScore: null }),
+      ]),
+    );
+
+    const board = playoffBoardForViewer(
+      'viewer',
+      ['viewer', 'kenneth', 'qa'],
+      storedGames(items),
+      picks,
+      beforeWildCard,
+    );
+    expect(board.opponentsPicked).toEqual([{ playerId: 'qa', gameId: 'wc-0' }]);
+    expect(board.opponentsPicked.some((pick) => pick.playerId === 'kenneth')).toBe(
+      false,
+    );
+    expect(
+      board.standings.find((row) => row.playerId === 'viewer')?.remainingValues,
+    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    expect(board.standings.find((row) => row.playerId === 'kenneth')?.points).toBe(0);
+  });
+
+  it('voids a future burn when delete is denied and stops counting it', async () => {
+    const { send, items } = memoryDynamo();
+    items.set('PLAYOFF#2025|META', {
+      PK: 'PLAYOFF#2025',
+      SK: 'META',
+      status: 'complete',
+      season: 2025,
+    });
+    items.set('PLAYOFF#2025|GAME#wc-1', {
+      PK: 'PLAYOFF#2025',
+      SK: 'GAME#wc-1',
+      id: 'wc-1',
+      round: 'wild_card',
+      awayTeam: 'Buffalo Bills',
+      homeTeam: 'Jacksonville Jaguars',
+      commenceTime: '2026-01-11T18:00:00.000Z',
+      awayScore: 27,
+      homeScore: 24,
+      status: 'final',
+    });
+    items.set('PLAYER#kenneth|PLAYOFFPICK#2025#GAME#wc-1', {
+      PK: 'PLAYER#kenneth',
+      SK: 'PLAYOFFPICK#2025#GAME#wc-1',
+      GSI1PK: 'PLAYOFF#2025',
+      GSI1SK: 'PICK#kenneth#GAME#wc-1',
+      playerId: 'kenneth',
+      gameId: 'wc-1',
+      pickedTeam: '',
+      confidence: 1,
+      result: 'miss',
+      points: 0,
+      burned: true,
+    });
+    items.set('PLAYER#kenneth|PLAYOFFVAL#2025#01', {
+      PK: 'PLAYER#kenneth',
+      SK: 'PLAYOFFVAL#2025#01',
+      gameId: 'wc-1',
+    });
+    const wrapped = vi.fn(async (command: unknown) => {
+      if (command instanceof DeleteCommand) {
+        const error = new Error('denied');
+        error.name = 'AccessDeniedException';
+        throw error;
+      }
+      return send(command);
+    });
+
+    await rewindPlayoffToClock({
+      dynamoClient: { send: wrapped } as never,
+      tableName: 'locks',
+      season: 2025,
+      now: new Date('2026-01-09T18:00:00.000Z'),
+    });
+
+    expect(items.get('PLAYER#kenneth|PLAYOFFPICK#2025#GAME#wc-1')).toMatchObject({
+      voided: true,
+    });
+    expect(
+      items.get('PLAYER#kenneth|PLAYOFFPICK#2025#GAME#wc-1')?.GSI1PK,
+    ).toBeUndefined();
+    expect(items.get('PLAYER#kenneth|PLAYOFFVAL#2025#01')).toMatchObject({
+      gameId: '',
+    });
+    await expect(
+      loadPlayerPlayoffPicks(
+        { send: wrapped } as never,
+        'locks',
+        2025,
+        'kenneth',
+      ),
+    ).resolves.toEqual([]);
   });
 
   it('marks the pool complete when all 13 games are final', async () => {
@@ -357,6 +525,42 @@ function memoryDynamo() {
       items.set(id, { ...item });
       return {};
     }
+    if (command instanceof DeleteCommand) {
+      const key = command.input.Key ?? {};
+      items.delete(`${key.PK}|${key.SK}`);
+      return {};
+    }
+    if (command instanceof TransactWriteCommand) {
+      for (const entry of command.input.TransactItems ?? []) {
+        if (entry.ConditionCheck) {
+          const key = entry.ConditionCheck.Key ?? {};
+          const current = items.get(`${key.PK}|${key.SK}`);
+          if (
+            entry.ConditionCheck.ConditionExpression?.includes('attribute_exists') &&
+            !current
+          ) {
+            const error = new Error('canceled');
+            error.name = 'TransactionCanceledException';
+            throw error;
+          }
+        }
+        if (entry.Put?.ConditionExpression?.includes('attribute_not_exists')) {
+          const row = entry.Put.Item ?? {};
+          if (items.has(`${row.PK}|${row.SK}`)) {
+            const error = new Error('canceled');
+            error.name = 'TransactionCanceledException';
+            throw error;
+          }
+        }
+      }
+      for (const entry of command.input.TransactItems ?? []) {
+        if (entry.Put?.Item) {
+          const row = entry.Put.Item;
+          items.set(`${row.PK}|${row.SK}`, { ...row });
+        }
+      }
+      return {};
+    }
     if (command instanceof UpdateCommand) {
       const key = command.input.Key ?? {};
       const current = items.get(`${key.PK}|${key.SK}`);
@@ -387,6 +591,14 @@ function memoryDynamo() {
       } else if (expression.includes('#result = :pending')) {
         current.result = 'pending';
         current.points = 0;
+      }
+      if (expression.includes('gameId = :empty')) {
+        current.gameId = '';
+      }
+      if (expression.includes('voided')) {
+        current.voided = true;
+        delete current.GSI1PK;
+        delete current.GSI1SK;
       }
       if (expression.includes(':reopen')) {
         current.status = 'open';
@@ -426,4 +638,47 @@ function memoryDynamo() {
     return {};
   });
   return { send, items };
+}
+
+function storedPicks(items: Map<string, Record<string, unknown>>): PlayoffPick[] {
+  return [...items.values()].flatMap((item) => {
+    if (!String(item.SK).startsWith('PLAYOFFPICK') || item.voided === true) {
+      return [];
+    }
+    return [
+      {
+        playerId: String(item.playerId),
+        gameId: String(item.gameId),
+        pickedTeam: typeof item.pickedTeam === 'string' ? item.pickedTeam : '',
+        confidence: Number(item.confidence),
+        submittedAt: String(item.submittedAt ?? ''),
+        updatedAt: String(item.updatedAt ?? ''),
+        result: item.result as PlayoffPick['result'],
+        points: Number(item.points ?? 0),
+        burned: item.burned === true,
+      },
+    ];
+  });
+}
+
+function storedGames(items: Map<string, Record<string, unknown>>): PlayoffGame[] {
+  return [...items.values()].flatMap((item) => {
+    if (!String(item.SK).startsWith('GAME#')) {
+      return [];
+    }
+    return [
+      {
+        id: String(item.id),
+        round: item.round as PlayoffGame['round'],
+        awayTeam: String(item.awayTeam),
+        homeTeam: String(item.homeTeam),
+        awayAbbr: String(item.awayAbbr ?? ''),
+        homeAbbr: String(item.homeAbbr ?? ''),
+        commenceTime: String(item.commenceTime),
+        awayScore: typeof item.awayScore === 'number' ? item.awayScore : null,
+        homeScore: typeof item.homeScore === 'number' ? item.homeScore : null,
+        status: item.status as PlayoffGame['status'],
+      },
+    ];
+  });
 }

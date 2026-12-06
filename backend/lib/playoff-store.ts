@@ -1,9 +1,11 @@
 import {
+  DeleteCommand,
   GetCommand,
   PutCommand,
   QueryCommand,
   TransactWriteCommand,
   UpdateCommand,
+  type DeleteCommandOutput,
   type GetCommandOutput,
   type PutCommandOutput,
   type QueryCommandOutput,
@@ -44,6 +46,7 @@ export interface PlayoffDocumentClient {
   send(command: QueryCommand): Promise<QueryCommandOutput>;
   send(command: PutCommand): Promise<PutCommandOutput>;
   send(command: UpdateCommand): Promise<UpdateCommandOutput>;
+  send(command: DeleteCommand): Promise<DeleteCommandOutput>;
   send(command: TransactWriteCommand): Promise<TransactWriteCommandOutput>;
 }
 
@@ -316,26 +319,18 @@ export async function rewindPlayoffToClock(input: {
     const kickoff = Date.parse(game.commenceTime);
     const beforeKickoff = Number.isFinite(kickoff) && kickoff > nowMs;
     const ready = isPlayoffResultAvailable(game.commenceTime, input.now);
-    if (beforeKickoff && (pick.burned || pick.result !== 'pending')) {
-      await input.dynamoClient.send(
-        new UpdateCommand({
-          TableName: input.tableName,
-          Key: {
-            PK: playerPartitionKey(pick.playerId),
-            SK: playoffPickSortKey(input.season, pick.gameId),
-          },
-          UpdateExpression:
-            'SET burned = :notBurned, #result = :pending, points = :zero, updatedAt = :now',
-          ExpressionAttributeNames: { '#result': 'result' },
-          ExpressionAttributeValues: {
-            ':notBurned': false,
-            ':pending': 'pending',
-            ':zero': 0,
-            ':now': nowIso,
-          },
-        }),
+    const realPick = pick.pickedTeam.length > 0 && !pick.burned;
+    if (beforeKickoff && !realPick) {
+      await erasePlayoffPick(
+        {
+          dynamoClient: input.dynamoClient,
+          tableName: input.tableName,
+          season: input.season,
+          nowIso,
+        },
+        pick,
       );
-    } else if (!beforeKickoff && !ready && !pick.burned && pick.result !== 'pending') {
+    } else if (!ready && realPick && pick.result !== 'pending') {
       await input.dynamoClient.send(
         new UpdateCommand({
           TableName: input.tableName,
@@ -380,6 +375,92 @@ export async function rewindPlayoffToClock(input: {
         throw error;
       }
     }
+  }
+}
+
+export async function resetPlayerPlayoffPicks(input: {
+  dynamoClient: PlayoffDocumentClient;
+  tableName: string;
+  season: number;
+  playerId: string;
+  now: Date;
+}): Promise<number> {
+  const picks = await loadPlayerPlayoffPicks(
+    input.dynamoClient,
+    input.tableName,
+    input.season,
+    input.playerId,
+  );
+  const nowIso = input.now.toISOString();
+  for (const pick of picks) {
+    await erasePlayoffPick(
+      {
+        dynamoClient: input.dynamoClient,
+        tableName: input.tableName,
+        season: input.season,
+        nowIso,
+      },
+      pick,
+    );
+  }
+  return picks.length;
+}
+
+async function erasePlayoffPick(
+  input: {
+    dynamoClient: PlayoffDocumentClient;
+    tableName: string;
+    season: number;
+    nowIso: string;
+  },
+  pick: PlayoffPick,
+): Promise<void> {
+  try {
+    await input.dynamoClient.send(
+      new UpdateCommand({
+        TableName: input.tableName,
+        Key: {
+          PK: playerPartitionKey(pick.playerId),
+          SK: playoffValueSortKey(input.season, pick.confidence),
+        },
+        UpdateExpression: 'SET gameId = :empty, updatedAt = :now',
+        ConditionExpression: 'gameId = :gameId',
+        ExpressionAttributeValues: {
+          ':empty': RELEASED_GAME_ID,
+          ':now': input.nowIso,
+          ':gameId': pick.gameId,
+        },
+      }),
+    );
+  } catch (error) {
+    if (!isConditionalFailure(error)) {
+      throw error;
+    }
+  }
+
+  const key = {
+    PK: playerPartitionKey(pick.playerId),
+    SK: playoffPickSortKey(input.season, pick.gameId),
+  };
+  try {
+    await input.dynamoClient.send(
+      new DeleteCommand({
+        TableName: input.tableName,
+        Key: key,
+      }),
+    );
+  } catch (error) {
+    if (!isAccessDenied(error)) {
+      throw error;
+    }
+    await input.dynamoClient.send(
+      new UpdateCommand({
+        TableName: input.tableName,
+        Key: key,
+        UpdateExpression: 'SET voided = :voided REMOVE GSI1PK, GSI1SK',
+        ExpressionAttributeValues: { ':voided': true },
+      }),
+    );
   }
 }
 
@@ -823,6 +904,9 @@ function toPlayoffGame(item: Record<string, unknown>): PlayoffGame | null {
 }
 
 function toPlayoffPick(item: Record<string, unknown>): PlayoffPick | null {
+  if (item.voided === true) {
+    return null;
+  }
   if (
     typeof item.playerId !== 'string' ||
     typeof item.gameId !== 'string' ||
@@ -868,6 +952,10 @@ function isPickResult(value: unknown): value is PlayoffPick['result'] {
 
 function isConditionalFailure(error: unknown): boolean {
   return error instanceof Error && error.name === 'ConditionalCheckFailedException';
+}
+
+function isAccessDenied(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AccessDeniedException';
 }
 
 type CancellationReason = { Code?: string; code?: string };

@@ -851,6 +851,7 @@ function handler(event) {
         ['/api/preview/clock', HttpMethod.GET, 'PreviewClockGet'],
         ['/api/preview/clock', HttpMethod.PUT, 'PreviewClockPut'],
         ['/api/preview/grade', HttpMethod.POST, 'PreviewGrade'],
+        ['/api/preview/picks/reset', HttpMethod.POST, 'PreviewResetPicks'],
       ] as const) {
         httpApi.addRoutes({
           path,

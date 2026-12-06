@@ -309,6 +309,30 @@ describe('playoff pick visibility', () => {
     ]);
     expect(JSON.stringify(board.opponentsPicked)).not.toContain('13');
   });
+
+  it('does not count a burn on an unlocked game as a pick', () => {
+    const games = [game('open', '2027-01-18T18:00:00.000Z')];
+    const burn = pick('open', 1, {
+      playerId: 'kenneth',
+      pickedTeam: '',
+      burned: true,
+      result: 'miss',
+    });
+    const board = playoffBoardForViewer(
+      'viewer',
+      ['viewer', 'kenneth'],
+      games,
+      [burn],
+      NOW,
+    );
+
+    expect(board.opponentsPicked).toEqual([]);
+    expect(board.picks).toEqual([]);
+    expect(
+      board.standings.find((row) => row.playerId === 'viewer')?.remainingValues,
+    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    expect(board.standings.every((row) => row.points === 0)).toBe(true);
+  });
 });
 
 describe('missed-game auto burn', () => {

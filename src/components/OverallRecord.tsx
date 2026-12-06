@@ -5,15 +5,16 @@ import type {
 import { formatPlayerRecord } from '../lib/records';
 import { LEAGUE_ROSTER } from '../lib/players';
 
-function displayName(playerId: string): string {
+function displayName(playerId: string, standings: StandingsResponse): string {
   return (
+    standings.players.find((player) => player.playerId === playerId)?.displayName ??
     LEAGUE_ROSTER.find((player) => player.sub === playerId)?.displayName ??
     'Player'
   );
 }
 
-function joinedNames(ids: readonly string[]): string {
-  const names = ids.map(displayName);
+function joinedNames(ids: readonly string[], standings: StandingsResponse): string {
+  const names = ids.map((playerId) => displayName(playerId, standings));
   if (names.length <= 1) {
     return names[0] ?? 'Player';
   }
@@ -65,13 +66,17 @@ function contestWinners(
   standings: StandingsResponse,
 ): readonly string[] {
   if (contest.label === 'Locks' && standings.regularSeasonComplete) {
-    return standings.seasonWinners.map((winner) => displayName(winner.playerId));
+    return standings.seasonWinners.map((winner) =>
+      displayName(winner.playerId, standings),
+    );
   }
   if (
     contest.label === 'Playoff Confidence Picks' &&
     standings.playoffStatus === 'complete'
   ) {
-    return standings.playoffLeaders.map((leader) => displayName(leader.playerId));
+    return standings.playoffLeaders.map((leader) =>
+      displayName(leader.playerId, standings),
+    );
   }
   return contest.winners;
 }
@@ -110,7 +115,7 @@ export function OverallRecord({ standings }: OverallRecordProps) {
           role="status"
         >
           {winnerIds.size > 1 ? 'Season co-leaders' : 'Season winner'}:{' '}
-          {joinedNames([...winnerIds])} ({formatPlayerRecord(winnerRecord)})
+          {joinedNames([...winnerIds], standings)} ({formatPlayerRecord(winnerRecord)})
         </p>
       ) : null}
 

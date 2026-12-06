@@ -1252,6 +1252,7 @@ export class LocksPreviewIdentityStack extends Stack {
             'dynamodb:DescribeTable',
             'dynamodb:GetItem',
             'dynamodb:PutItem',
+            'dynamodb:DeleteItem',
             'dynamodb:Query',
             'dynamodb:Scan',
             'dynamodb:TransactWriteItems',

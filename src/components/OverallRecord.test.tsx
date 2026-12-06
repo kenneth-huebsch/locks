@@ -103,4 +103,49 @@ describe('OverallRecord', () => {
       'Locks: $250 (Kenny, Jack)',
     );
   });
+
+  it('uses a standings display name in the banner and payout lines', () => {
+    render(
+      <OverallRecord
+        standings={{
+          ...standings,
+          regularSeasonComplete: true,
+          playoffStatus: 'complete',
+          seasonWinners: [
+            {
+              playerId: 'preview-sub',
+              record: { wins: 10, losses: 1, pushes: 0 },
+            },
+            {
+              playerId: KENNY_SUB,
+              record: { wins: 10, losses: 1, pushes: 0 },
+            },
+          ],
+          playoffLeaders: [{ playerId: 'preview-sub', points: 50 }],
+          players: [
+            ...standings.players,
+            {
+              playerId: 'preview-sub',
+              displayName: 'kenneth.huebsch (preview)',
+              survivorStatus: null,
+              season: { wins: 10, losses: 1, pushes: 0 },
+              weeks: [],
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Season co-leaders: kenneth.huebsch (preview) and Kenny (10-1-0)',
+    );
+    expect(screen.getByText('Locks:').closest('p')).toHaveTextContent(
+      'Locks: $250 (kenneth.huebsch (preview), Kenny)',
+    );
+    expect(
+      screen.getByText('Playoff Confidence Picks:').closest('p'),
+    ).toHaveTextContent(
+      'Playoff Confidence Picks: $75 (kenneth.huebsch (preview))',
+    );
+  });
 });

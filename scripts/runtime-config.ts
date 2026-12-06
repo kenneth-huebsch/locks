@@ -6,13 +6,15 @@ import {
 
 export function createRuntimeConfig(
   outputs: StackOutputs,
-  options?: { stage?: 'preview' },
+  options?: { stage?: 'preview'; buildSha?: string },
 ): RuntimeConfig {
+  const preview = options?.stage === 'preview';
   return {
     apiBaseUrl: '/api',
     authority: requireOutput(outputs, 'Authority'),
     clientId: requireOutput(outputs, 'UserPoolClientId'),
     cognitoDomain: requireOutput(outputs, 'CognitoDomain'),
-    ...(options?.stage === 'preview' ? { stage: 'preview' as const } : {}),
+    ...(preview ? { stage: 'preview' as const } : {}),
+    ...(preview && options?.buildSha ? { buildSha: options.buildSha } : {}),
   };
 }

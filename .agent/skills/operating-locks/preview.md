@@ -162,6 +162,19 @@ Set a preset, make or skip picks, then **Grade now**. Grading uses that clock
 for burns and for whether a kickoff has passed. Other players' picks stay
 hidden until the clock is at or after that game's kickoff.
 
+The status line always shows the stored preview time, including after Grade
+now and a reload. It says the clock uses real time only when no preview time
+is stored. Moving the clock earlier keeps real picks and removes finals,
+scores, and burns after the new time. **Reset my picks** deletes only the
+signed-in player's playoff picks and burns. The banner also shows the short
+git sha of the published preview build. None of these controls exist on the
+production site.
+
+`dynamodb:DeleteItem` is on `LocksPreviewRuntimeBoundary`. Until the next
+`npm run deploy:oidc`, a denied delete is stored as a voided row that the
+board, remaining values, and totals ignore, and its confidence claim is
+released. After that foundation deploy, the same rewind deletes the row.
+
 ## Destroy
 
 Set `"action"` to `destroy` in `preview.config.json` and push to the PR.

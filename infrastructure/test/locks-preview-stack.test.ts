@@ -46,6 +46,10 @@ describe('LocksPreviewStack', () => {
       AuthorizationType: 'JWT',
       RouteKey: 'POST /api/preview/grade',
     });
+    template.hasResourceProperties('AWS::ApiGatewayV2::Route', {
+      AuthorizationType: 'JWT',
+      RouteKey: 'POST /api/preview/picks/reset',
+    });
     template.hasResourceProperties('AWS::IAM::Role', {
       AssumeRolePolicyDocument: Match.anyValue(),
     });

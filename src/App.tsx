@@ -30,6 +30,7 @@ export interface AppAuth {
 
 interface AppProps {
   stage?: 'preview';
+  buildSha?: string;
   auth: AppAuth;
   listWeeks: (accessToken: string) => Promise<WeekSummary[]>;
   loadWeek: (
@@ -94,6 +95,7 @@ function weekDataMatchesSelection(
 
 export function App({
   stage,
+  buildSha,
   auth,
   listWeeks,
   loadWeek,
@@ -505,6 +507,7 @@ export function App({
         {stage === 'preview' && auth.accessToken ? (
           <PreviewClock
             accessToken={auth.accessToken}
+            buildSha={buildSha}
             onChanged={async () => {
               setView('playoffs');
               setLoadError(undefined);

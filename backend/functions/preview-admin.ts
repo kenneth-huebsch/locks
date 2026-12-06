@@ -4,11 +4,13 @@ import { ErrorCodes, type ApiErrorResponse } from '../../shared/types.js';
 import {
   PREVIEW_CLOCK_PK,
   PREVIEW_CLOCK_SK,
+  describePreviewClock,
   resolveNow,
 } from '../lib/preview-clock.js';
 import { createEspnScoreboardClient } from '../lib/espn-scoreboard-client.js';
 import { syncPlayoffPool } from '../lib/playoff-sync.js';
 import {
+  resetPlayerPlayoffPicks,
   resolvePlayoffSeason,
   rewindPlayoffToClock,
 } from '../lib/playoff-store.js';
@@ -60,11 +62,11 @@ export function createPreviewAdminHandler(dependencies: {
     }
     const route = event.routeKey ?? '';
     if (route === 'GET /api/preview/clock') {
-      const now = await resolveNow(
+      const clock = await describePreviewClock(
         dependencies.dynamoClient as never,
         dependencies.tableName,
       );
-      return json(200, { now: now.toISOString(), stage: 'preview' });
+      return json(200, { ...clock, stage: 'preview' });
     }
     if (route === 'PUT /api/preview/clock') {
       let parsed: unknown;
@@ -128,7 +130,31 @@ export function createPreviewAdminHandler(dependencies: {
       });
       return json(200, {
         now: typeof now === 'string' ? instant.toISOString() : null,
+        usingRealTime: now === null,
       });
+    }
+    if (route === 'POST /api/preview/picks/reset') {
+      const playerId = event.requestContext.authorizer?.jwt?.claims.sub;
+      if (!playerId) {
+        return json(401, {
+          error: {
+            code: ErrorCodes.INVALID_REQUEST,
+            message: 'Sign in is required',
+          },
+        });
+      }
+      const season = await resolvePlayoffSeason(
+        dependencies.dynamoClient as never,
+        dependencies.tableName,
+      );
+      const deleted = await resetPlayerPlayoffPicks({
+        dynamoClient: dependencies.dynamoClient as never,
+        tableName: dependencies.tableName,
+        season,
+        playerId,
+        now: new Date(),
+      });
+      return json(200, { deleted });
     }
     if (route === 'POST /api/preview/grade') {
       const result = await dependencies.grade();

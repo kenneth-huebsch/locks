@@ -10,6 +10,7 @@ import {
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
+import { execFileSync } from 'node:child_process';
 import { readFile, readdir, writeFile, mkdir } from 'node:fs/promises';
 import { extname, join, relative, resolve, sep } from 'node:path';
 import { PREVIEW_TABLE_NAME } from '../shared/stage.js';
@@ -44,7 +45,13 @@ async function main(): Promise<void> {
     throw new Error('Preview stack outputs are incomplete');
   }
 
-  const runtimeConfig = createRuntimeConfig(outputs, { stage: 'preview' });
+  const buildSha = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
+    encoding: 'utf8',
+  }).trim();
+  const runtimeConfig = createRuntimeConfig(outputs, {
+    stage: 'preview',
+    buildSha,
+  });
   await mkdir('public', { recursive: true });
   await writeFile(
     'public/runtime-config.json',

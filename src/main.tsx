@@ -71,6 +71,7 @@ function AuthenticatedApp({ config }: { config: RuntimeConfig }) {
         logout,
       }}
       stage={config.stage}
+      buildSha={config.buildSha}
       loadStandings={loadStandingsForConfig}
       loadPlayoffs={loadPlayoffsForConfig}
       loadPushVapidKey={loadPushVapidKeyForConfig}

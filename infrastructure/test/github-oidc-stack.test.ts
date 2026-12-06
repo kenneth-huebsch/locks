@@ -1030,6 +1030,7 @@ describe('LocksPreviewIdentityStack', () => {
       expect.arrayContaining([
         's3:ListBucketVersions',
         's3:DeleteObjectVersion',
+        'dynamodb:DeleteItem',
         'dynamodb:PutItem',
       ]),
     );
