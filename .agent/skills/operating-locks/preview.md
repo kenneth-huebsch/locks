@@ -196,6 +196,11 @@ signed-in player's playoff picks and burns. The banner also shows the short
 git sha of the published preview build. None of these controls exist on the
 production site.
 
+Preview CloudWatch log groups are kept for 14 days. That retention is set
+only on `LocksPreviewStack`. Production log groups and DynamoDB
+point-in-time recovery are unchanged. The preview API does not write access
+logs.
+
 Reset and rewind delete a pick and its confidence claim in one transaction.
 `dynamodb:DeleteItem` is on `LocksPreviewRuntimeBoundary`. Until the next
 `npm run deploy:oidc`, a denied delete is stored as a voided row with its

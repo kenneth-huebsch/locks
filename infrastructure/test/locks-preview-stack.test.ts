@@ -55,6 +55,33 @@ describe('LocksPreviewStack', () => {
     });
   });
 
+  it('caps every preview log group at 14 days and leaves API access logs off', () => {
+    const groups = template.findResources('AWS::Logs::LogGroup');
+    const names = Object.values(groups).map(
+      (group) => group.Properties.LogGroupName as string,
+    );
+    expect(names.length).toBeGreaterThan(0);
+    expect(new Set(names).size).toBe(names.length);
+    for (const group of Object.values(groups)) {
+      expect(group.Properties.RetentionInDays).toBe(14);
+      expect(String(group.Properties.LogGroupName)).toMatch(
+        /^\/aws\/lambda\/LocksPreviewStack-/,
+      );
+    }
+    const functions = template.findResources('AWS::Lambda::Function');
+    expect(Object.keys(functions)).toHaveLength(names.length);
+    for (const fn of Object.values(functions)) {
+      expect(fn.Properties.LoggingConfig.LogGroup).toBeDefined();
+    }
+    const stages = template.findResources('AWS::ApiGatewayV2::Stage');
+    for (const stage of Object.values(stages)) {
+      expect(stage.Properties.AccessLogSettings).toBeUndefined();
+    }
+    expect(JSON.stringify(template.toJSON())).toContain(
+      '"PointInTimeRecoveryEnabled":true',
+    );
+  });
+
   it('covers create, tag, update, and delete for every preview resource type', () => {
     const identityApp = new App();
     const oidc = new LocksGitHubOidcStack(identityApp, 'LocksGitHubOidcStack', {
@@ -233,6 +260,12 @@ const RESOURCE_IAM: Record<
     tag: ['s3:PutBucketTagging'],
     update: ['s3:PutBucketPolicy'],
     delete: ['s3:DeleteBucketPolicy'],
+  },
+  'AWS::Logs::LogGroup': {
+    create: ['logs:CreateLogGroup'],
+    tag: ['logs:TagLogGroup'],
+    update: ['logs:PutRetentionPolicy'],
+    delete: ['logs:DeleteLogGroup'],
   },
   'Custom::S3AutoDeleteObjects': {
     create: ['lambda:InvokeFunction'],

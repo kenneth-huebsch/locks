@@ -138,6 +138,11 @@ describe('LocksAppStack', () => {
       RouteKey: 'GET /api/reminders/incomplete-picks',
     });
     expect(JSON.stringify(template.toJSON())).not.toContain('/api/preview/');
+    expect(template.findResources('AWS::Logs::LogGroup')).toEqual({});
+    expect(JSON.stringify(template.toJSON())).not.toContain('RetentionInDays');
+    expect(JSON.stringify(template.toJSON())).toContain(
+      '"PointInTimeRecoveryEnabled":true',
+    );
   });
 
   it('creates an incomplete-picks Lambda with table and SSM read access', () => {
