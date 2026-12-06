@@ -180,7 +180,8 @@ describe('submit playoff pick', () => {
       (item: { Put?: { Item?: { confidence?: number; burned?: boolean } } }) =>
         item.Put?.Item?.confidence === 12 && item.Put?.Item?.burned !== true,
     );
-    expect(createdPick?.Put?.ConditionExpression).toBe('attribute_not_exists(PK)');
+    expect(createdPick?.Put?.ConditionExpression).toContain('attribute_not_exists(PK)');
+    expect(createdPick?.Put?.ConditionExpression).toContain('voided = :voided');
     expect(
       createdCommand?.input.TransactItems?.some(
         (item: { Update?: unknown }) => item.Update,
@@ -213,6 +214,35 @@ describe('submit playoff pick', () => {
     });
   });
 
+  it('re-saves the same confidence value on the same game', async () => {
+    const { handler, send } = createHandler(
+      [gameItem('late', FUTURE)],
+      [pickItem('late', 13)],
+    );
+    const response = await handler(
+      request({ gameId: 'late', pickedTeam: 'Buffalo Bills', confidence: 13 }),
+    );
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body).pick).toMatchObject({
+      gameId: 'late',
+      confidence: 13,
+      burned: false,
+    });
+    const items = transactions(send)[0]?.input.TransactItems ?? [];
+    expect(items.some((item: { Update?: unknown }) => item.Update)).toBe(false);
+    const pickPut = items.find(
+      (item: { Put?: { Item?: { SK?: string } } }) =>
+        item.Put?.Item?.SK === 'PLAYOFFPICK#2026#GAME#late',
+    );
+    expect(pickPut?.Put?.ConditionExpression).toContain('confidence = :prev');
+    expect(pickPut?.Put?.ExpressionAttributeValues?.[':prev']).toBe(13);
+    const claim = items.find(
+      (item: { Put?: { Item?: { SK?: string } } }) =>
+        item.Put?.Item?.SK === 'PLAYOFFVAL#2026#13',
+    );
+    expect(claim?.Put?.ConditionExpression).toContain('gameId = :gameId');
+  });
+
   it('returns INVALID_REQUEST when the body is not a pick', async () => {
     const { handler } = createHandler([gameItem('late', FUTURE)]);
     const response = await handler(request({ gameId: 'late' }));
@@ -228,7 +258,8 @@ describe('submit playoff pick', () => {
           (item: { Put?: { ConditionExpression?: string; Item?: { SK?: string } } }) =>
             item.Put?.Item?.SK === 'PLAYOFFPICK#2026#GAME#late',
         );
-        expect(pickPut?.Put?.ConditionExpression).toBe('attribute_not_exists(PK)');
+        expect(pickPut?.Put?.ConditionExpression).toContain('attribute_not_exists(PK)');
+        expect(pickPut?.Put?.ConditionExpression).toContain('voided = :voided');
         const error = new Error('canceled');
         error.name = 'TransactionCanceledException';
         (error as Error & { CancellationReasons: { Code: string }[] }).CancellationReasons =

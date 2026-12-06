@@ -23,6 +23,7 @@ import {
   playoffPickSortKey,
   playoffPickSortPrefix,
   playoffValueSortKey,
+  playoffValueSortPrefix,
   PLAYOFF_META_SORT_KEY,
   playerPartitionKey,
 } from '../../shared/dynamo.js';
@@ -385,14 +386,18 @@ export async function resetPlayerPlayoffPicks(input: {
   playerId: string;
   now: Date;
 }): Promise<number> {
-  const picks = await loadPlayerPlayoffPicks(
+  const rows = await loadPlayerPlayoffRows(
     input.dynamoClient,
     input.tableName,
     input.season,
     input.playerId,
   );
   const nowIso = input.now.toISOString();
-  for (const pick of picks) {
+  const erasedClaims = new Set<string>();
+  for (const pick of rows.picks) {
+    if (typeof pick.confidence !== 'number' || typeof pick.gameId !== 'string') {
+      continue;
+    }
     await erasePlayoffPick(
       {
         dynamoClient: input.dynamoClient,
@@ -400,10 +405,57 @@ export async function resetPlayerPlayoffPicks(input: {
         season: input.season,
         nowIso,
       },
-      pick,
+      {
+        playerId: input.playerId,
+        gameId: pick.gameId,
+        confidence: pick.confidence,
+      },
     );
+    erasedClaims.add(playoffValueSortKey(input.season, pick.confidence));
   }
-  return picks.length;
+  for (const claim of rows.claims) {
+    if (typeof claim.SK !== 'string' || erasedClaims.has(claim.SK)) {
+      continue;
+    }
+    await eraseConfidenceClaim({
+      dynamoClient: input.dynamoClient,
+      tableName: input.tableName,
+      playerId: input.playerId,
+      claimSortKey: claim.SK,
+      nowIso,
+    });
+  }
+  return rows.picks.length;
+}
+
+async function loadPlayerPlayoffRows(
+  dynamoClient: PlayoffDocumentClient,
+  tableName: string,
+  season: number,
+  playerId: string,
+): Promise<{
+  picks: Record<string, unknown>[];
+  claims: Record<string, unknown>[];
+}> {
+  const [picks, claims] = await Promise.all([
+    queryAll(dynamoClient, {
+      TableName: tableName,
+      KeyConditionExpression: 'PK = :pk AND begins_with(SK, :prefix)',
+      ExpressionAttributeValues: {
+        ':pk': playerPartitionKey(playerId),
+        ':prefix': playoffPickSortPrefix(season),
+      },
+    }),
+    queryAll(dynamoClient, {
+      TableName: tableName,
+      KeyConditionExpression: 'PK = :pk AND begins_with(SK, :prefix)',
+      ExpressionAttributeValues: {
+        ':pk': playerPartitionKey(playerId),
+        ':prefix': playoffValueSortPrefix(season),
+      },
+    }),
+  ]);
+  return { picks, claims };
 }
 
 async function erasePlayoffPick(
@@ -413,23 +465,40 @@ async function erasePlayoffPick(
     season: number;
     nowIso: string;
   },
-  pick: PlayoffPick,
+  pick: Pick<PlayoffPick, 'playerId' | 'gameId' | 'confidence'>,
 ): Promise<void> {
+  const playerKey = playerPartitionKey(pick.playerId);
+  const pickKey = {
+    PK: playerKey,
+    SK: playoffPickSortKey(input.season, pick.gameId),
+  };
+  const claimKey = {
+    PK: playerKey,
+    SK: playoffValueSortKey(input.season, pick.confidence),
+  };
+  try {
+    await input.dynamoClient.send(
+      new TransactWriteCommand({
+        TransactItems: [
+          { Delete: { TableName: input.tableName, Key: pickKey } },
+          { Delete: { TableName: input.tableName, Key: claimKey } },
+        ],
+      }),
+    );
+    return;
+  } catch (error) {
+    if (!isAccessDenied(error)) {
+      throw error;
+    }
+  }
+  await clearConfidenceClaim(input, claimKey);
   try {
     await input.dynamoClient.send(
       new UpdateCommand({
         TableName: input.tableName,
-        Key: {
-          PK: playerPartitionKey(pick.playerId),
-          SK: playoffValueSortKey(input.season, pick.confidence),
-        },
-        UpdateExpression: 'SET gameId = :empty, updatedAt = :now',
-        ConditionExpression: 'gameId = :gameId',
-        ExpressionAttributeValues: {
-          ':empty': RELEASED_GAME_ID,
-          ':now': input.nowIso,
-          ':gameId': pick.gameId,
-        },
+        Key: pickKey,
+        UpdateExpression: 'SET voided = :voided REMOVE GSI1PK, GSI1SK',
+        ExpressionAttributeValues: { ':voided': true },
       }),
     );
   } catch (error) {
@@ -437,10 +506,18 @@ async function erasePlayoffPick(
       throw error;
     }
   }
+}
 
+async function eraseConfidenceClaim(input: {
+  dynamoClient: PlayoffDocumentClient;
+  tableName: string;
+  playerId: string;
+  claimSortKey: string;
+  nowIso: string;
+}): Promise<void> {
   const key = {
-    PK: playerPartitionKey(pick.playerId),
-    SK: playoffPickSortKey(input.season, pick.gameId),
+    PK: playerPartitionKey(input.playerId),
+    SK: input.claimSortKey,
   };
   try {
     await input.dynamoClient.send(
@@ -453,14 +530,37 @@ async function erasePlayoffPick(
     if (!isAccessDenied(error)) {
       throw error;
     }
+    await clearConfidenceClaim(
+      { dynamoClient: input.dynamoClient, tableName: input.tableName, nowIso: input.nowIso },
+      key,
+    );
+  }
+}
+
+async function clearConfidenceClaim(
+  input: {
+    dynamoClient: PlayoffDocumentClient;
+    tableName: string;
+    nowIso: string;
+  },
+  key: { PK: string; SK: string },
+): Promise<void> {
+  try {
     await input.dynamoClient.send(
       new UpdateCommand({
         TableName: input.tableName,
         Key: key,
-        UpdateExpression: 'SET voided = :voided REMOVE GSI1PK, GSI1SK',
-        ExpressionAttributeValues: { ':voided': true },
+        UpdateExpression: 'SET gameId = :empty, updatedAt = :now',
+        ExpressionAttributeValues: {
+          ':empty': RELEASED_GAME_ID,
+          ':now': input.nowIso,
+        },
       }),
     );
+  } catch (error) {
+    if (!isConditionalFailure(error)) {
+      throw error;
+    }
   }
 }
 
@@ -631,7 +731,13 @@ export async function commitPlayoffPick(input: {
             },
           }
         : {
-            ConditionExpression: 'attribute_not_exists(PK)',
+            ConditionExpression:
+              'attribute_not_exists(PK) OR voided = :voided OR (burned = :burned AND (attribute_not_exists(pickedTeam) OR pickedTeam = :none))',
+            ExpressionAttributeValues: {
+              ':voided': true,
+              ':burned': true,
+              ':none': RELEASED_GAME_ID,
+            },
           }),
     },
   });

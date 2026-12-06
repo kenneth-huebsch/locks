@@ -238,7 +238,7 @@ Straight-up picks do not use The Odds API.
 | Pool meta | `PLAYOFF#<year>` | `META` | `status`: `open` \| `complete`. Missing item means `pending` |
 | Game | `PLAYOFF#<year>` | `GAME#<espnEventId>` | `round`, teams, kickoff, scores. Kickoff freezes the row; later writes only fill a final score |
 | Pick | `PLAYER#<cognitoSub>` | `PLAYOFFPICK#<year>#GAME#<eventId>` | Editable until kickoff. `confidence` 1–13, `result`: `pending` \| `win` \| `loss` \| `miss`, `points`, `burned` |
-| Value claim | `PLAYER#<cognitoSub>` | `PLAYOFFVAL#<year>#<nn>` | `gameId` holds the game using that value. Cleared to empty when the player moves the value; the runtime boundary has no `DeleteItem` |
+| Value claim | `PLAYER#<cognitoSub>` | `PLAYOFFVAL#<year>#<nn>` | `gameId` holds the game using that value. Cleared to empty when the player moves the value. Preview reset and rewind delete the pick and this claim together; a voided placeholder left behind when delete is denied can be replaced by the next save |
 
 Pick GSI1: `GSI1PK = PLAYOFF#<year>`, `GSI1SK = PICK#<cognitoSub>#GAME#<eventId>`.
 

@@ -170,10 +170,12 @@ signed-in player's playoff picks and burns. The banner also shows the short
 git sha of the published preview build. None of these controls exist on the
 production site.
 
+Reset and rewind delete a pick and its confidence claim in one transaction.
 `dynamodb:DeleteItem` is on `LocksPreviewRuntimeBoundary`. Until the next
-`npm run deploy:oidc`, a denied delete is stored as a voided row that the
-board, remaining values, and totals ignore, and its confidence claim is
-released. After that foundation deploy, the same rewind deletes the row.
+`npm run deploy:oidc`, a denied delete is stored as a voided row with its
+claim cleared. The next save replaces that placeholder, so it does not come
+back as a taken value. After that foundation deploy, the same rewind removes
+the row.
 
 ## Destroy
 
