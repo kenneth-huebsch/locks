@@ -25,12 +25,13 @@ client ID, and authority URL.
 ### Components
 | Component | Purpose |
 |---|---|
-| `App.tsx` | Auth gate, week dropdown, current WeekView or past PicksBoard |
+| `App.tsx` | Auth gate, week dropdown, current WeekView, past PicksBoard, or Playoffs |
 | `WeekView.tsx` | Current week: game cards; Lock/Survive actions after team tap |
 | `GameCard.tsx` | Single game display with pick selection, scores, and submitted picks |
 | `NotificationPrompt.tsx` | Enable Web Push / iOS Home Screen instructions |
 | `ConfirmPickModal.tsx` | Confirmation dialog before locking picks |
 | `PicksBoard.tsx` | Past-week board of all players' submitted picks |
+| `PlayoffView.tsx` | Postseason confidence board. Values 1–13, straight up, editable until kickoff |
 | `PickResultChip.tsx` | Shared win/loss/push pick chip |
 
 ### Utilities
@@ -55,9 +56,11 @@ Each function is a Node.js Lambda bundled by CDK's `NodejsFunction`.
 | `push-subscription.ts` | `/api/push/subscription` | PUT | Save this device’s push subscription |
 | `notify-pick.ts` | (async from submit-pick) | — | Sends one lock/swing banner to everybody else |
 | `remind-incomplete.ts` | (scheduled Sun 12pm ET) | — | Web-push nudge for incomplete locks and missing survivor picks |
-| `standings.ts` | `/api/standings` | GET | Season standings through the active week |
+| `standings.ts` | `/api/standings` | GET | Season standings through the active week, plus the regular-season winner once Week 18 is final |
+| `playoffs.ts` | `/api/playoffs` | GET | Playoff confidence pool, picks, and points |
+| `submit-playoff-pick.ts` | `/api/playoffs/picks` | POST | Create or edit a straight-up confidence pick until kickoff |
 | `sync-odds.ts` | (scheduled) | — | Fetches Odds API spreads; Tuesday 2am may advance `SEASON#ACTIVE` |
-| `grade-games.ts` | (scheduled) | — | Fetches ESPN finals by kickoff date, matches by team name, grades picks |
+| `grade-games.ts` | (scheduled) | — | Fetches ESPN finals by kickoff date, matches by team name, grades picks. Once Week 18 is final, also opens and grades the playoff pool |
 
 ### Handler Structure
 Each handler:
@@ -69,7 +72,8 @@ Each handler:
 - `backend/lib/odds-api-client.ts` — The Odds API client with quota tracking (spreads/events; used by `sync-odds`)
 - `backend/lib/odds-api-types.ts` — Odds API response types
 - `backend/lib/game-mapper.ts` — Maps Odds API events to Game models
-- `backend/lib/espn-scoreboard-client.ts` — ESPN NFL scoreboard client (finals for `grade-games`; no API key)
+- `backend/lib/espn-scoreboard-client.ts` — ESPN NFL scoreboard client (finals for `grade-games`, postseason slate for the playoff pool; no API key)
+- `backend/lib/playoff-sync.ts` — Opens the playoff pool after Week 18, upserts ESPN matchups, burns misses, grades finals
 - `backend/lib/web-push-sender.ts` — Web Push send helper and subscription parsing
 
 ## Shared (shared/)
@@ -82,6 +86,8 @@ Each handler:
 | `push-copy.ts` | Lock vs swing notification copy |
 | `foundation.ts` | Foundation fixture constants (seeded Week 1 game) |
 | `runtime-config.ts` | Runtime config type shared by build scripts and SPA |
+| `playoffs.ts` | Confidence uniqueness, kickoff lock, straight-up scoring, missed-game burns |
+| `records.ts` | W-L-P rollups and the regular-season winner |
 
 ### DynamoDB Key Patterns (shared/dynamo.ts)
 
@@ -95,6 +101,7 @@ All DynamoDB key construction goes through `shared/dynamo.ts`. Key patterns:
 - **Pick GSI1:** `pickGsi1PartitionKey(seasonWeek)` / `pickGsi1SortKey(playerId, gameId)`
 - **Quota:** `QUOTA_PARTITION_KEY` / timestamp sort key
 - **Counter:** `weekPartitionKey(...)` / `counterSortKey(playerId)`
+- **Playoff pool:** `playoffPartitionKey(season)` / `PLAYOFF_META_SORT_KEY`, `GAME#<id>`, `PLAYOFFPICK#`, `PLAYOFFVAL#`
 
 Never inline key construction. Always use or add helpers in `dynamo.ts`.
 

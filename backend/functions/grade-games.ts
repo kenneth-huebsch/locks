@@ -1,18 +1,26 @@
 import {
   GetCommand,
+  PutCommand,
   QueryCommand,
+  TransactWriteCommand,
   UpdateCommand,
   type GetCommandOutput,
+  type PutCommandOutput,
   type QueryCommandOutput,
+  type TransactWriteCommandOutput,
   type UpdateCommandOutput,
 } from '@aws-sdk/lib-dynamodb';
 import {
   createEspnScoreboardClient,
+  fetchPostseasonEvents,
   type EspnFinalScore,
   type EspnScoreboardClient,
   type HttpClient,
 } from '../lib/espn-scoreboard-client.js';
+import { syncPlayoffPool } from '../lib/playoff-sync.js';
+import { resolveNow } from '../lib/preview-clock.js';
 import { gradeAgainstTheSpread, gradeStraightUp } from '../../shared/grading.js';
+import { REGULAR_SEASON_WEEK_COUNT } from '../../shared/records.js';
 import {
   ACTIVE_SEASON_PARTITION_KEY,
   ACTIVE_SEASON_SORT_KEY,
@@ -44,6 +52,8 @@ export interface DynamoDocumentClient {
   send(command: QueryCommand): Promise<QueryCommandOutput>;
   send(command: GetCommand): Promise<GetCommandOutput>;
   send(command: UpdateCommand): Promise<UpdateCommandOutput>;
+  send(command: PutCommand): Promise<PutCommandOutput>;
+  send(command: TransactWriteCommand): Promise<TransactWriteCommandOutput>;
 }
 
 export interface GradeGamesEvent {
@@ -56,6 +66,15 @@ export interface GradeGamesDependencies {
   espnClient: EspnScoreboardClient;
   tableName: string;
   logger?: Pick<Console, 'info' | 'warn' | 'error'>;
+  /**
+   * Opens and grades the playoff pool once Week 18 is final. Omitted in
+   * unit tests that only exercise regular-season grading.
+   */
+  syncPlayoffs?: (input: {
+    season: number;
+    week: number;
+    weekGames: { status: string }[];
+  }) => Promise<unknown>;
 }
 
 export interface GradeGamesResult {
@@ -703,6 +722,29 @@ export function createGradeGamesHandler(
         }
       }
 
+      if (
+        week >= REGULAR_SEASON_WEEK_COUNT &&
+        dependencies.syncPlayoffs
+      ) {
+        try {
+          await dependencies.syncPlayoffs({
+            season,
+            week,
+            weekGames: weekGames.map((game) => ({
+              status:
+                finalScoresByGameId.has(game.id) || game.status === 'final'
+                  ? 'final'
+                  : game.status,
+            })),
+          });
+        } catch (error) {
+          // Regular-season grading has already been written. A playoff or
+          // ESPN failure must not fail that result, and this catch does not
+          // hide errors from the regular-season path above.
+          logger.error('Playoff sync failed', error);
+        }
+      }
+
       logger.info(
         `Grading complete for ${seasonWeek}: finalized ${gamesFinalized} games, ` +
           `graded ${picksGraded} picks, skipped ${picksSkipped}, ` +
@@ -752,6 +794,17 @@ async function getRuntimeHandler(): Promise<
     dynamoClient,
     espnClient: createEspnScoreboardClient({ httpClient }),
     tableName,
+    syncPlayoffs: async (input) =>
+      syncPlayoffPool({
+        dynamoClient,
+        tableName,
+        season: input.season,
+        week: input.week,
+        weekGames: input.weekGames,
+        now: await resolveNow(dynamoClient, tableName),
+        playerIds: LEAGUE_ROSTER.map((player) => player.sub),
+        loadEvents: () => fetchPostseasonEvents(httpClient, input.season),
+      }),
   });
   return runtimeHandler;
 }

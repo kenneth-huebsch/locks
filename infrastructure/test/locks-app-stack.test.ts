@@ -119,6 +119,14 @@ describe('LocksAppStack', () => {
     });
     template.hasResourceProperties('AWS::ApiGatewayV2::Route', {
       AuthorizationType: 'JWT',
+      RouteKey: 'GET /api/playoffs',
+    });
+    template.hasResourceProperties('AWS::ApiGatewayV2::Route', {
+      AuthorizationType: 'JWT',
+      RouteKey: 'POST /api/playoffs/picks',
+    });
+    template.hasResourceProperties('AWS::ApiGatewayV2::Route', {
+      AuthorizationType: 'JWT',
       RouteKey: 'GET /api/push/vapid',
     });
     template.hasResourceProperties('AWS::ApiGatewayV2::Route', {
@@ -129,6 +137,7 @@ describe('LocksAppStack', () => {
       AuthorizationType: 'NONE',
       RouteKey: 'GET /api/reminders/incomplete-picks',
     });
+    expect(JSON.stringify(template.toJSON())).not.toContain('/api/preview/');
   });
 
   it('creates an incomplete-picks Lambda with table and SSM read access', () => {
@@ -409,7 +418,11 @@ describe('LocksAppStack', () => {
     expect(gradePolicies).toHaveLength(1);
     const gradePolicyJson = JSON.stringify(gradePolicies);
     expect(gradePolicyJson).not.toContain('ssm:GetParameter');
-    expect(gradePolicyJson).not.toContain('dynamodb:PutItem');
+    expect(gradePolicyJson).not.toContain('dynamodb:DeleteItem');
+    // Playoff games and missed-value burns are new items. Writes stay on the
+    // locks table; grade-games still cannot read the Odds API parameter.
+    expect(gradePolicyJson).toContain('dynamodb:PutItem');
+    expect(gradePolicyJson).toContain('dynamodb:TransactWriteItems');
     expect(gradePolicyJson).toContain('dynamodb:GetItem');
     expect(gradePolicyJson).toContain('dynamodb:Query');
     expect(gradePolicyJson).toContain('dynamodb:UpdateItem');

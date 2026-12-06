@@ -117,7 +117,18 @@ The boundary includes scoped `lambda:InvokeFunction` on `LocksAppStack-*` so Eve
 - Encrypted, point-in-time-recoverable DynamoDB table
 - EventBridge Scheduler group
 - Sync-odds role with exact SSM read for `/locks/odds-api-key`; grade-games uses
-  ESPN and has no Odds SSM access
+  ESPN and has no Odds SSM access. Its table policy can `PutItem` and
+  `TransactWriteItems` on `locks` so it can create playoff games and burned
+  confidence values. The score schedule is unchanged; playoff sync runs inside
+  those same grade-games invocations.
+- Preview is a separate stack, `LocksPreviewStack`, with its own deploy role,
+  execution role, and runtime boundary. Those identities are created by
+  `LocksPreviewIdentityStack` after `LocksGitHubOidcStack` updates
+  `LocksCdkIamExecutionPolicy`. `npm run deploy:oidc` deploys the policy
+  first, waits for IAM propagation, then deploys the preview identities.
+  They cannot read or write the production table, bucket, or `LocksAppStack`.
+  GitHub can assume the preview role only from the `preview` environment.
+  See `.agent/skills/operating-locks/preview.md`.
 
 The SSM parameter value is not created in Phase 1.
 

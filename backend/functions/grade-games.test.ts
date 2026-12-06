@@ -24,6 +24,11 @@ function createHandler(
     espnClient?: EspnScoreboardClient;
     send?: ReturnType<typeof vi.fn>;
     logger?: Pick<Console, 'info' | 'warn' | 'error'>;
+    syncPlayoffs?: (input: {
+      season: number;
+      week: number;
+      weekGames: { status: string }[];
+    }) => Promise<unknown>;
   } = {},
 ) {
   const previousGradeEnabled = process.env.GRADE_GAMES_ENABLED;
@@ -103,6 +108,7 @@ function createHandler(
       warn: vi.fn(),
       error: vi.fn(),
     },
+    syncPlayoffs: overrides.syncPlayoffs,
   });
 
   return {
@@ -391,6 +397,48 @@ describe('grade-games handler', () => {
       picksGraded: 0,
       picksSkipped: 2,
     });
+  });
+
+  it('grades week 18 even when playoff sync fails', async () => {
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const syncPlayoffs = vi.fn().mockRejectedValue(new Error('ESPN postseason down'));
+    const send = vi.fn().mockImplementation((command) => {
+      if (command instanceof GetCommand) {
+        const key = command.input.Key ?? {};
+        if (typeof key.PK === 'string' && key.PK.startsWith('SURVIVOR#')) {
+          return Promise.resolve({});
+        }
+        return Promise.resolve({ Item: { season: 2026, week: 18 } });
+      }
+      if (command instanceof QueryCommand) {
+        return Promise.resolve({ Items: [] });
+      }
+      return Promise.resolve({});
+    });
+    const { handler, restore } = createHandler({ send, logger, syncPlayoffs });
+
+    const result = await handler();
+    restore();
+
+    expect(result).toMatchObject({ status: 'success', seasonWeek: '2026#W18' });
+    expect(syncPlayoffs).toHaveBeenCalledWith(
+      expect.objectContaining({ season: 2026, week: 18, weekGames: [] }),
+    );
+    expect(logger.error).toHaveBeenCalledWith(
+      'Playoff sync failed',
+      expect.any(Error),
+    );
+  });
+
+  it('does not run playoff sync before week 18', async () => {
+    const syncPlayoffs = vi.fn();
+    const { handler, restore } = createHandler({ syncPlayoffs });
+
+    const result = await handler();
+    restore();
+
+    expect(result.status).toBe('success');
+    expect(syncPlayoffs).not.toHaveBeenCalled();
   });
 
   it('throws when ESPN fails so Scheduler can retry', async () => {

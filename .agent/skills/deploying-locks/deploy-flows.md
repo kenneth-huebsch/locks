@@ -65,7 +65,8 @@ AWS_PROFILE=coding-agent npm run synth
 # Review the diff
 AWS_PROFILE=coding-agent npm run cdk -- diff LocksGitHubOidcStack
 
-# Deploy (after explicit approval)
+# Deploy (after explicit approval). This updates LocksGitHubOidcStack,
+# waits 60 seconds for IAM, then deploys LocksPreviewIdentityStack.
 AWS_PROFILE=coding-agent npm run deploy:oidc
 ```
 

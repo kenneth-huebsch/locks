@@ -7,14 +7,28 @@ import {
 import {
   ACTIVE_SEASON_PARTITION_KEY,
   ACTIVE_SEASON_SORT_KEY,
+  PLAYOFF_META_SORT_KEY,
   SURVIVOR_META_SORT_KEY,
+  playoffGsi1PartitionKey,
+  playoffPartitionKey,
   survivorChallengePartitionKey,
   survivorPlayerSortKey,
   weekPartitionKey,
 } from '../../shared/dynamo.js';
 import { FOUNDATION_WEEK } from '../../shared/foundation.js';
-import { computeStandingsFromPicks } from '../../shared/records.js';
+import {
+  playoffLeaderIds,
+  playoffStandings,
+} from '../../shared/playoffs.js';
+import {
+  computeStandingsFromPicks,
+  crownSeasonWinners,
+  isRegularSeasonComplete,
+  REGULAR_SEASON_WEEK_COUNT,
+} from '../../shared/records.js';
 import { LEAGUE_ROSTER } from '../../shared/roster.js';
+import { loadPreviewRoster } from '../lib/preview-roster.js';
+import type { PlayoffPick, PlayoffPoolStatus } from '../../shared/types.js';
 import {
   type ApiErrorResponse,
   type Pick as PickRecord,
@@ -75,6 +89,10 @@ function emptyStandingsResponse(season: number, currentWeek: number): StandingsR
     season,
     currentWeek,
     players: [],
+    regularSeasonComplete: false,
+    seasonWinners: [],
+    playoffStatus: 'pending',
+    playoffLeaders: [],
   };
 }
 
@@ -98,6 +116,89 @@ async function queryWeekPicks(
   );
 
   return (result.Items ?? []).map((item) => toPick(item));
+}
+
+async function loadPlayoffPoolStatus(
+  dynamoClient: DynamoStandingsClient,
+  tableName: string,
+  season: number,
+): Promise<PlayoffPoolStatus> {
+  const result = await dynamoClient.send(
+    new GetCommand({
+      TableName: tableName,
+      Key: {
+        PK: playoffPartitionKey(season),
+        SK: PLAYOFF_META_SORT_KEY,
+      },
+    }),
+  );
+  if (result.Item?.status === 'open' || result.Item?.status === 'complete') {
+    return result.Item.status;
+  }
+  return 'pending';
+}
+
+async function loadPlayoffPicks(
+  dynamoClient: DynamoStandingsClient,
+  tableName: string,
+  season: number,
+): Promise<PlayoffPick[]> {
+  const result = await dynamoClient.send(
+    new QueryCommand({
+      TableName: tableName,
+      IndexName: GSI1_INDEX_NAME,
+      KeyConditionExpression: 'GSI1PK = :pk AND begins_with(GSI1SK, :pick)',
+      ExpressionAttributeValues: {
+        ':pk': playoffGsi1PartitionKey(season),
+        ':pick': 'PICK#',
+      },
+    }),
+  );
+  return (result.Items ?? []).flatMap((item) => {
+    if (
+      typeof item.playerId !== 'string' ||
+      typeof item.gameId !== 'string' ||
+      typeof item.confidence !== 'number' ||
+      (item.result !== 'pending' &&
+        item.result !== 'win' &&
+        item.result !== 'loss' &&
+        item.result !== 'miss')
+    ) {
+      return [];
+    }
+    const pick: PlayoffPick = {
+      playerId: item.playerId,
+      gameId: item.gameId,
+      pickedTeam: typeof item.pickedTeam === 'string' ? item.pickedTeam : '',
+      confidence: item.confidence,
+      submittedAt: typeof item.submittedAt === 'string' ? item.submittedAt : '',
+      updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : '',
+      result: item.result,
+      points: typeof item.points === 'number' ? item.points : 0,
+      burned: item.burned === true,
+    };
+    return [pick];
+  });
+}
+
+async function loadWeekGameStatuses(
+  dynamoClient: DynamoStandingsClient,
+  tableName: string,
+  season: number,
+): Promise<{ status: string }[]> {
+  const result = await dynamoClient.send(
+    new QueryCommand({
+      TableName: tableName,
+      KeyConditionExpression: 'PK = :pk AND begins_with(SK, :game)',
+      ExpressionAttributeValues: {
+        ':pk': weekPartitionKey(season, REGULAR_SEASON_WEEK_COUNT),
+        ':game': 'GAME#',
+      },
+    }),
+  );
+  return (result.Items ?? []).map((item) => ({
+    status: typeof item.status === 'string' ? item.status : 'scheduled',
+  }));
 }
 
 async function loadSeasonPicks(
@@ -223,14 +324,56 @@ export function createStandingsHandler(
         season,
         currentWeek,
       );
-      const playerIds =
-        dependencies.playerIds ?? LEAGUE_ROSTER.map((player) => player.sub);
+      const previewRoster = await loadPreviewRoster(
+        dependencies.dynamoClient,
+        dependencies.tableName,
+      );
+      const playerIds = previewRoster
+        ? previewRoster.map((player) => player.sub)
+        : (dependencies.playerIds ?? LEAGUE_ROSTER.map((player) => player.sub));
+      const displayNames = new Map(
+        (previewRoster ?? []).map((player) => [player.sub, player.displayName]),
+      );
+      const week18Games =
+        currentWeek === REGULAR_SEASON_WEEK_COUNT
+          ? await loadWeekGameStatuses(
+              dependencies.dynamoClient,
+              dependencies.tableName,
+              season,
+            )
+          : [];
+      const regularSeasonComplete = isRegularSeasonComplete(
+        currentWeek,
+        week18Games,
+      );
       const response = computeStandingsFromPicks(
         picks,
         season,
         currentWeek,
         playerIds,
+        { applyMissedPicksToCurrentWeek: regularSeasonComplete },
       );
+      response.regularSeasonComplete = regularSeasonComplete;
+      response.seasonWinners = regularSeasonComplete
+        ? crownSeasonWinners(response.players)
+        : [];
+      response.playoffStatus = await loadPlayoffPoolStatus(
+        dependencies.dynamoClient,
+        dependencies.tableName,
+        season,
+      );
+      if (response.playoffStatus === 'complete') {
+        const playoffPicks = await loadPlayoffPicks(
+          dependencies.dynamoClient,
+          dependencies.tableName,
+          season,
+        );
+        const rows = playoffStandings(playerIds, playoffPicks);
+        const leaders = new Set(playoffLeaderIds(rows));
+        response.playoffLeaders = rows
+          .filter((row) => leaders.has(row.playerId))
+          .map((row) => ({ playerId: row.playerId, points: row.points }));
+      }
       const survivorStatuses = await loadSurvivorStatuses(
         dependencies.dynamoClient,
         dependencies.tableName,
@@ -239,6 +382,7 @@ export function createStandingsHandler(
       );
       response.players = response.players.map((player) => ({
         ...player,
+        displayName: displayNames.get(player.playerId),
         survivorStatus: survivorStatuses.get(player.playerId) ?? null,
       }));
 

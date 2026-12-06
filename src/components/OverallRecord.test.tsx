@@ -8,6 +8,10 @@ import { OverallRecord } from './OverallRecord';
 const standings: StandingsResponse = {
   season: 2026,
   currentWeek: 2,
+  regularSeasonComplete: false,
+  seasonWinners: [],
+  playoffStatus: 'pending',
+  playoffLeaders: [],
   players: [
     {
       playerId: KENNY_SUB,
@@ -68,5 +72,80 @@ describe('OverallRecord', () => {
     expect(
       screen.getByText('Thanksgiving DraftKings:').closest('p'),
     ).toHaveTextContent('Thanksgiving DraftKings: $20 (Kenny)');
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('crowns co-leaders and fills the locks purse when the regular season is complete', () => {
+    render(
+      <OverallRecord
+        standings={{
+          ...standings,
+          regularSeasonComplete: true,
+          seasonWinners: [
+            {
+              playerId: KENNY_SUB,
+              record: { wins: 32, losses: 20, pushes: 2 },
+            },
+            {
+              playerId: JACK_SUB,
+              record: { wins: 32, losses: 20, pushes: 2 },
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Season co-leaders: Kenny and Jack (32-20-2)',
+    );
+    expect(screen.getAllByText('Co-leader')).toHaveLength(2);
+    expect(screen.getByText('Locks:').closest('p')).toHaveTextContent(
+      'Locks: $250 (Kenny, Jack)',
+    );
+  });
+
+  it('uses a standings display name in the banner and payout lines', () => {
+    render(
+      <OverallRecord
+        standings={{
+          ...standings,
+          regularSeasonComplete: true,
+          playoffStatus: 'complete',
+          seasonWinners: [
+            {
+              playerId: 'preview-sub',
+              record: { wins: 10, losses: 1, pushes: 0 },
+            },
+            {
+              playerId: KENNY_SUB,
+              record: { wins: 10, losses: 1, pushes: 0 },
+            },
+          ],
+          playoffLeaders: [{ playerId: 'preview-sub', points: 50 }],
+          players: [
+            ...standings.players,
+            {
+              playerId: 'preview-sub',
+              displayName: 'kenneth.huebsch (preview)',
+              survivorStatus: null,
+              season: { wins: 10, losses: 1, pushes: 0 },
+              weeks: [],
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Season co-leaders: kenneth.huebsch (preview) and Kenny (10-1-0)',
+    );
+    expect(screen.getByText('Locks:').closest('p')).toHaveTextContent(
+      'Locks: $250 (kenneth.huebsch (preview), Kenny)',
+    );
+    expect(
+      screen.getByText('Playoff Confidence Picks:').closest('p'),
+    ).toHaveTextContent(
+      'Playoff Confidence Picks: $75 (kenneth.huebsch (preview))',
+    );
   });
 });

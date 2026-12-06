@@ -5,6 +5,7 @@ import {
   PermissionsBoundary,
   RemovalPolicy,
   Stack,
+  Tags,
   type StackProps,
 } from 'aws-cdk-lib';
 import {
@@ -75,6 +76,11 @@ import {
   APP_DEPLOY_ROLE_NAME,
   APP_EXECUTION_ROLE_NAME,
   APP_RUNTIME_BOUNDARY_NAME,
+  PREVIEW_BUCKET_NAME,
+  PREVIEW_DEPLOY_ROLE_NAME,
+  PREVIEW_EXECUTION_ROLE_NAME,
+  PREVIEW_RUNTIME_BOUNDARY_NAME,
+  PREVIEW_TABLE_NAME,
   TARGET_ACCOUNT,
   TARGET_REGION,
   assertTargetEnvironment,
@@ -85,24 +91,34 @@ const CUSTOM_DOMAIN_NAME = 'locks.inov8.cc';
 const HOSTED_ZONE_ID = 'Z0077616YT47LAXJAQQ6';
 const HOSTED_ZONE_NAME = 'inov8.cc';
 
+export interface LocksAppStackProps extends StackProps {
+  /** Production is the default. Preview is a separate stack with its own names. */
+  stage?: 'production' | 'preview';
+}
+
 export class LocksAppStack extends Stack {
-  constructor(scope: Construct, id: string, props: StackProps) {
+  constructor(scope: Construct, id: string, props: LocksAppStackProps = {}) {
+    const { stage = 'production', ...stackProps } = props;
+    const preview = stage === 'preview';
     super(scope, id, {
-      ...props,
+      ...stackProps,
       permissionsBoundary: PermissionsBoundary.fromArn(
-        `arn:aws:iam::${TARGET_ACCOUNT}:policy/${APP_RUNTIME_BOUNDARY_NAME}`,
+        `arn:aws:iam::${TARGET_ACCOUNT}:policy/${preview ? PREVIEW_RUNTIME_BOUNDARY_NAME : APP_RUNTIME_BOUNDARY_NAME}`,
       ),
       synthesizer: new DefaultStackSynthesizer({
         deployRoleArn:
-          `arn:aws:iam::${TARGET_ACCOUNT}:role/${APP_DEPLOY_ROLE_NAME}`,
+          `arn:aws:iam::${TARGET_ACCOUNT}:role/${preview ? PREVIEW_DEPLOY_ROLE_NAME : APP_DEPLOY_ROLE_NAME}`,
         cloudFormationExecutionRole:
-          `arn:aws:iam::${TARGET_ACCOUNT}:role/${APP_EXECUTION_ROLE_NAME}`,
+          `arn:aws:iam::${TARGET_ACCOUNT}:role/${preview ? PREVIEW_EXECUTION_ROLE_NAME : APP_EXECUTION_ROLE_NAME}`,
       }),
     });
     assertTargetEnvironment(this);
+    if (preview) {
+      Tags.of(this).add('locks:stage', 'preview');
+    }
 
     const table = new Table(this, 'Table', {
-      tableName: 'locks',
+      tableName: preview ? PREVIEW_TABLE_NAME : 'locks',
       partitionKey: { name: 'PK', type: AttributeType.STRING },
       sortKey: { name: 'SK', type: AttributeType.STRING },
       billingMode: BillingMode.PAY_PER_REQUEST,
@@ -119,6 +135,10 @@ export class LocksAppStack extends Stack {
       sortKey: { name: 'GSI1SK', type: AttributeType.STRING },
       projectionType: ProjectionType.ALL,
     });
+    const appEnvironment = (): { TABLE_NAME: string; LOCKS_STAGE?: string } => ({
+      TABLE_NAME: table.tableName,
+      ...(preview ? { LOCKS_STAGE: 'preview' } : {}),
+    });
 
     const currentWeekFunction = new NodejsFunction(
       this,
@@ -130,9 +150,7 @@ export class LocksAppStack extends Stack {
         architecture: Architecture.ARM_64,
         timeout: Duration.seconds(10),
         memorySize: 256,
-        environment: {
-          TABLE_NAME: table.tableName,
-        },
+        environment: appEnvironment(),
         bundling: {
           minify: true,
           sourceMap: true,
@@ -149,15 +167,28 @@ export class LocksAppStack extends Stack {
       architecture: Architecture.ARM_64,
       timeout: Duration.seconds(10),
       memorySize: 256,
-      environment: {
-        TABLE_NAME: table.tableName,
-      },
+      environment: appEnvironment(),
       bundling: {
         minify: true,
         sourceMap: true,
       },
     });
     table.grantReadData(standingsFunction);
+
+    const playoffsFunction = new NodejsFunction(this, 'PlayoffsFunction', {
+      entry: 'backend/functions/playoffs.ts',
+      handler: 'handler',
+      runtime: Runtime.NODEJS_22_X,
+      architecture: Architecture.ARM_64,
+      timeout: Duration.seconds(10),
+      memorySize: 256,
+      environment: appEnvironment(),
+      bundling: {
+        minify: true,
+        sourceMap: true,
+      },
+    });
+    table.grantReadData(playoffsFunction);
 
     const incompletePicksFunctionRole = new Role(
       this,
@@ -178,14 +209,16 @@ export class LocksAppStack extends Stack {
         resources: [table.tableArn],
       }),
     );
-    incompletePicksFunctionRole.addToPolicy(
-      new PolicyStatement({
-        actions: ['ssm:GetParameter'],
-        resources: [
-          `arn:aws:ssm:${TARGET_REGION}:${TARGET_ACCOUNT}:parameter/locks/incomplete-picks-api-key`,
-        ],
-      }),
-    );
+    if (!preview) {
+      incompletePicksFunctionRole.addToPolicy(
+        new PolicyStatement({
+          actions: ['ssm:GetParameter'],
+          resources: [
+            `arn:aws:ssm:${TARGET_REGION}:${TARGET_ACCOUNT}:parameter/locks/incomplete-picks-api-key`,
+          ],
+        }),
+      );
+    }
 
     const incompletePicksFunction = new NodejsFunction(
       this,
@@ -198,9 +231,7 @@ export class LocksAppStack extends Stack {
         timeout: Duration.seconds(10),
         memorySize: 256,
         role: incompletePicksFunctionRole,
-        environment: {
-          TABLE_NAME: table.tableName,
-        },
+        environment: appEnvironment(),
         bundling: {
           minify: true,
           sourceMap: true,
@@ -209,7 +240,7 @@ export class LocksAppStack extends Stack {
     );
 
     const userPool = new UserPool(this, 'UserPoolV2', {
-      userPoolName: 'locks',
+      userPoolName: preview ? 'locks-preview' : 'locks',
       selfSignUpEnabled: false,
       signInAliases: { email: true },
       // Username case sensitivity is create-time only. CloudFormation rejects
@@ -234,40 +265,50 @@ export class LocksAppStack extends Stack {
     // prefix; the old locks-${TARGET_ACCOUNT} domain is destroyed with UserPool.
     const userPoolDomain = userPool.addDomain('ManagedLoginDomain', {
       cognitoDomain: {
-        domainPrefix: `locks-app-${TARGET_ACCOUNT}`,
+        domainPrefix: preview
+          ? `locks-preview-${TARGET_ACCOUNT}`
+          : `locks-app-${TARGET_ACCOUNT}`,
       },
     });
-    new CfnUserPoolUser(this, 'InvitedUser', {
-      userPoolId: userPool.userPoolId,
-      username: INVITED_EMAIL,
-      desiredDeliveryMediums: ['EMAIL'],
-      userAttributes: [
-        { name: 'email', value: INVITED_EMAIL },
-        { name: 'email_verified', value: 'true' },
-      ],
-    });
+    if (!preview) {
+      new CfnUserPoolUser(this, 'InvitedUser', {
+        userPoolId: userPool.userPoolId,
+        username: INVITED_EMAIL,
+        desiredDeliveryMediums: ['EMAIL'],
+        userAttributes: [
+          { name: 'email', value: INVITED_EMAIL },
+          { name: 'email_verified', value: 'true' },
+        ],
+      });
+    }
 
     const httpApi = new HttpApi(this, 'HttpApi', {
-      apiName: 'locks',
+      apiName: preview ? 'locks-preview' : 'locks',
       createDefaultStage: true,
     });
 
     const siteBucket = new Bucket(this, 'SiteBucket', {
-      bucketName: `locks-${TARGET_ACCOUNT}-${TARGET_REGION}-site`,
+      bucketName: preview
+        ? PREVIEW_BUCKET_NAME
+        : `locks-${TARGET_ACCOUNT}-${TARGET_REGION}-site`,
       encryption: BucketEncryption.S3_MANAGED,
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
       enforceSSL: true,
       autoDeleteObjects: true,
       removalPolicy: RemovalPolicy.DESTROY,
     });
-    const hostedZone = HostedZone.fromHostedZoneAttributes(this, 'HostedZone', {
-      hostedZoneId: HOSTED_ZONE_ID,
-      zoneName: HOSTED_ZONE_NAME,
-    });
-    const certificate = new Certificate(this, 'SiteCertificate', {
-      domainName: CUSTOM_DOMAIN_NAME,
-      validation: CertificateValidation.fromDns(hostedZone),
-    });
+    const hostedZone = preview
+      ? undefined
+      : HostedZone.fromHostedZoneAttributes(this, 'HostedZone', {
+          hostedZoneId: HOSTED_ZONE_ID,
+          zoneName: HOSTED_ZONE_NAME,
+        });
+    const certificate = preview
+      ? undefined
+      : new Certificate(this, 'SiteCertificate', {
+          domainName: CUSTOM_DOMAIN_NAME,
+          validation: CertificateValidation.fromDns(hostedZone!),
+        });
 
     const spaRewrite = new CloudFrontFunction(this, 'SpaRewrite', {
       runtime: FunctionRuntime.JS_2_0,
@@ -285,8 +326,9 @@ function handler(event) {
 
     const siteOrigin = S3BucketOrigin.withOriginAccessControl(siteBucket);
     const distribution = new Distribution(this, 'Distribution', {
-      certificate,
-      domainNames: [CUSTOM_DOMAIN_NAME],
+      ...(preview || !certificate
+        ? {}
+        : { certificate, domainNames: [CUSTOM_DOMAIN_NAME] }),
       defaultRootObject: 'index.html',
       defaultBehavior: {
         origin: siteOrigin,
@@ -317,13 +359,15 @@ function handler(event) {
         },
       },
     });
-    new ARecord(this, 'SiteAliasRecord', {
-      zone: hostedZone,
-      recordName: CUSTOM_DOMAIN_NAME,
-      target: RecordTarget.fromAlias(new CloudFrontTarget(distribution)),
-    });
+    if (!preview && hostedZone) {
+      new ARecord(this, 'SiteAliasRecord', {
+        zone: hostedZone,
+        recordName: CUSTOM_DOMAIN_NAME,
+        target: RecordTarget.fromAlias(new CloudFrontTarget(distribution)),
+      });
+    }
 
-    const siteUrl = `https://${CUSTOM_DOMAIN_NAME}`;
+    const siteUrl = preview ? 'https://localhost' : `https://${CUSTOM_DOMAIN_NAME}`;
     const cloudFrontSiteUrl = `https://${distribution.distributionDomainName}`;
     const userPoolClient = userPool.addClient('WebClient', {
       userPoolClientName: 'locks-web',
@@ -389,6 +433,15 @@ function handler(event) {
       authorizer,
     });
     httpApi.addRoutes({
+      path: '/api/playoffs',
+      methods: [HttpMethod.GET],
+      integration: new HttpLambdaIntegration(
+        'PlayoffsIntegration',
+        playoffsFunction,
+      ),
+      authorizer,
+    });
+    httpApi.addRoutes({
       path: '/api/reminders/incomplete-picks',
       methods: [HttpMethod.GET],
       integration: new HttpLambdaIntegration(
@@ -433,9 +486,7 @@ function handler(event) {
       timeout: Duration.seconds(10),
       memorySize: 256,
       role: submitPickFunctionRole,
-      environment: {
-        TABLE_NAME: table.tableName,
-      },
+      environment: appEnvironment(),
       bundling: {
         minify: true,
         sourceMap: true,
@@ -448,6 +499,60 @@ function handler(event) {
       integration: new HttpLambdaIntegration(
         'SubmitPickIntegration',
         submitPickFunction,
+      ),
+      authorizer,
+    });
+
+    const submitPlayoffPickFunctionRole = new Role(
+      this,
+      'SubmitPlayoffPickFunctionRole',
+      {
+        assumedBy: new ServicePrincipal('lambda.amazonaws.com'),
+        description: 'Execution role for authenticated playoff pick submission',
+        managedPolicies: [
+          ManagedPolicy.fromAwsManagedPolicyName(
+            'service-role/AWSLambdaBasicExecutionRole',
+          ),
+        ],
+      },
+    );
+    submitPlayoffPickFunctionRole.addToPolicy(
+      new PolicyStatement({
+        actions: [
+          'dynamodb:ConditionCheckItem',
+          'dynamodb:GetItem',
+          'dynamodb:PutItem',
+          'dynamodb:Query',
+          'dynamodb:UpdateItem',
+          'dynamodb:TransactWriteItems',
+        ],
+        resources: [table.tableArn, `${table.tableArn}/index/*`],
+      }),
+    );
+    const submitPlayoffPickFunction = new NodejsFunction(
+      this,
+      'SubmitPlayoffPickFunction',
+      {
+        entry: 'backend/functions/submit-playoff-pick.ts',
+        handler: 'handler',
+        runtime: Runtime.NODEJS_22_X,
+        architecture: Architecture.ARM_64,
+        timeout: Duration.seconds(10),
+        memorySize: 256,
+        role: submitPlayoffPickFunctionRole,
+        environment: appEnvironment(),
+        bundling: {
+          minify: true,
+          sourceMap: true,
+        },
+      },
+    );
+    httpApi.addRoutes({
+      path: '/api/playoffs/picks',
+      methods: [HttpMethod.POST],
+      integration: new HttpLambdaIntegration(
+        'SubmitPlayoffPickIntegration',
+        submitPlayoffPickFunction,
       ),
       authorizer,
     });
@@ -489,9 +594,7 @@ function handler(event) {
         timeout: Duration.seconds(10),
         memorySize: 256,
         role: submitSurvivorPickFunctionRole,
-        environment: {
-          TABLE_NAME: table.tableName,
-        },
+        environment: appEnvironment(),
         bundling: {
           minify: true,
           sourceMap: true,
@@ -519,9 +622,7 @@ function handler(event) {
         architecture: Architecture.ARM_64,
         timeout: Duration.seconds(10),
         memorySize: 256,
-        environment: {
-          TABLE_NAME: table.tableName,
-        },
+        environment: appEnvironment(),
         bundling: {
           minify: true,
           sourceMap: true,
@@ -537,9 +638,7 @@ function handler(event) {
       architecture: Architecture.ARM_64,
       timeout: Duration.seconds(30),
       memorySize: 256,
-      environment: {
-        TABLE_NAME: table.tableName,
-      },
+      environment: appEnvironment(),
       bundling: {
         minify: true,
         sourceMap: true,
@@ -562,9 +661,7 @@ function handler(event) {
         architecture: Architecture.ARM_64,
         timeout: Duration.seconds(30),
         memorySize: 256,
-        environment: {
-          TABLE_NAME: table.tableName,
-        },
+        environment: appEnvironment(),
         bundling: {
           minify: true,
           sourceMap: true,
@@ -613,9 +710,7 @@ function handler(event) {
         timeout: Duration.seconds(30),
         memorySize: 256,
         role: remindIncompleteFunctionRole,
-        environment: {
-          TABLE_NAME: table.tableName,
-        },
+        environment: appEnvironment(),
         bundling: {
           minify: true,
           sourceMap: true,
@@ -651,14 +746,16 @@ function handler(event) {
         ),
       ],
     });
-    syncOddsFunctionRole.addToPolicy(
-      new PolicyStatement({
-        actions: ['ssm:GetParameter'],
-        resources: [
-          `arn:aws:ssm:${TARGET_REGION}:${TARGET_ACCOUNT}:parameter/locks/odds-api-key`,
-        ],
-      }),
-    );
+    if (!preview) {
+      syncOddsFunctionRole.addToPolicy(
+        new PolicyStatement({
+          actions: ['ssm:GetParameter'],
+          resources: [
+            `arn:aws:ssm:${TARGET_REGION}:${TARGET_ACCOUNT}:parameter/locks/odds-api-key`,
+          ],
+        }),
+      );
+    }
     syncOddsFunctionRole.addToPolicy(
       new PolicyStatement({
         actions: [
@@ -683,8 +780,8 @@ function handler(event) {
       memorySize: 256,
       role: syncOddsFunctionRole,
       environment: {
-        TABLE_NAME: table.tableName,
-        ODDS_API_ENABLED: 'true',
+        ...appEnvironment(),
+        ODDS_API_ENABLED: preview ? 'false' : 'true',
         // Regular season NFL board (was americanfootball_nfl_preseason during dry run).
         ODDS_API_SPORT: 'americanfootball_nfl',
       },
@@ -706,8 +803,11 @@ function handler(event) {
     gradeGamesFunctionRole.addToPolicy(
       new PolicyStatement({
         actions: [
+          'dynamodb:ConditionCheckItem',
           'dynamodb:GetItem',
+          'dynamodb:PutItem',
           'dynamodb:Query',
+          'dynamodb:TransactWriteItems',
           'dynamodb:UpdateItem',
         ],
         resources: [
@@ -726,7 +826,7 @@ function handler(event) {
       memorySize: 256,
       role: gradeGamesFunctionRole,
       environment: {
-        TABLE_NAME: table.tableName,
+        ...appEnvironment(),
         GRADE_GAMES_ENABLED: 'true',
       },
       bundling: {
@@ -735,9 +835,37 @@ function handler(event) {
       },
     });
 
+    if (preview) {
+      const previewAdminFunction = new NodejsFunction(this, 'PreviewAdminFunction', {
+        entry: 'backend/functions/preview-admin.ts',
+        handler: 'handler',
+        runtime: Runtime.NODEJS_22_X,
+        architecture: Architecture.ARM_64,
+        timeout: Duration.seconds(60),
+        memorySize: 256,
+        environment: appEnvironment(),
+        bundling: { minify: true, sourceMap: true },
+      });
+      table.grantReadWriteData(previewAdminFunction);
+      for (const [path, method, integrationId] of [
+        ['/api/preview/clock', HttpMethod.GET, 'PreviewClockGet'],
+        ['/api/preview/clock', HttpMethod.PUT, 'PreviewClockPut'],
+        ['/api/preview/grade', HttpMethod.POST, 'PreviewGrade'],
+        ['/api/preview/picks/reset', HttpMethod.POST, 'PreviewResetPicks'],
+      ] as const) {
+        httpApi.addRoutes({
+          path,
+          methods: [method],
+          integration: new HttpLambdaIntegration(integrationId, previewAdminFunction),
+          authorizer,
+        });
+      }
+    }
+
     // Shared scheduler invoke role for sync-odds and grade-games (grantInvoke
     // below). Keep Description stable: AppIamExecutionPolicy does not grant
     // iam:UpdateRoleDescription (same footgun as LocksAppPublishRole).
+    if (!preview) {
     const schedulerInvokeRole = new Role(this, 'SyncOddsSchedulerInvokeRole', {
       assumedBy: new ServicePrincipal('scheduler.amazonaws.com'),
       description: 'Allows EventBridge Scheduler to invoke sync-odds',
@@ -896,34 +1024,28 @@ function handler(event) {
       },
     });
 
-    output(this, 'ApiEndpoint', httpApi.apiEndpoint);
-    output(this, 'Authority', userPool.userPoolProviderUrl);
-    output(this, 'CognitoDomain', userPoolDomain.baseUrl());
-    output(this, 'CustomDomainName', CUSTOM_DOMAIN_NAME);
-    output(this, 'DistributionDomainName', distribution.distributionDomainName);
-    output(this, 'DistributionId', distribution.distributionId);
-    output(this, 'GradeGamesFunctionName', gradeGamesFunction.functionName);
-    output(
-      this,
-      'RemindIncompleteFunctionName',
-      remindIncompleteFunction.functionName,
-    );
-    output(
-      this,
-      'IncompletePicksFunctionName',
-      incompletePicksFunction.functionName,
-    );
-    output(this, 'SyncOddsFunctionName', syncOddsFunction.functionName);
-    output(this, 'SiteBucketName', siteBucket.bucketName);
-    output(this, 'TableName', table.tableName);
-    output(this, 'UserPoolClientId', userPoolClient.userPoolClientId);
-    output(this, 'UserPoolId', userPool.userPoolId);
+    }
+
+    output(this, 'ApiEndpoint', httpApi.apiEndpoint, preview);
+    output(this, 'Authority', userPool.userPoolProviderUrl, preview);
+    output(this, 'CognitoDomain', userPoolDomain.baseUrl(), preview);
+    output(this, 'CustomDomainName', preview ? '' : CUSTOM_DOMAIN_NAME, preview);
+    output(this, 'DistributionDomainName', distribution.distributionDomainName, preview);
+    output(this, 'DistributionId', distribution.distributionId, preview);
+    output(this, 'GradeGamesFunctionName', gradeGamesFunction.functionName, preview);
+    output(this, 'RemindIncompleteFunctionName', remindIncompleteFunction.functionName, preview);
+    output(this, 'IncompletePicksFunctionName', incompletePicksFunction.functionName, preview);
+    output(this, 'SyncOddsFunctionName', syncOddsFunction.functionName, preview);
+    output(this, 'SiteBucketName', siteBucket.bucketName, preview);
+    output(this, 'TableName', table.tableName, preview);
+    output(this, 'UserPoolClientId', userPoolClient.userPoolClientId, preview);
+    output(this, 'UserPoolId', userPool.userPoolId, preview);
   }
 }
 
-function output(stack: Stack, id: string, value: string): void {
+function output(stack: Stack, id: string, value: string, preview = false): void {
   new CfnOutput(stack, id, {
-    exportName: `Locks${id}`,
+    ...(preview ? {} : { exportName: `Locks${id}` }),
     value,
   });
 }

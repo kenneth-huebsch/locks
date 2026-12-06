@@ -2,6 +2,7 @@ import { App } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import {
   LocksGitHubOidcStack,
+  LocksPreviewIdentityStack,
   TARGET_ENV,
 } from '../lib/github-oidc-stack.js';
 
@@ -12,6 +13,103 @@ describe('LocksGitHubOidcStack', () => {
       env: TARGET_ENV,
     }),
   );
+
+  it('grants the bootstrap role preview identity permissions without creating those identities', () => {
+    const statements = managedPolicyStatements(template).LocksCdkIamExecutionPolicy;
+    const roles = statements.find(({ Sid }) => Sid === 'Roles');
+    const inline = statements.find(({ Sid }) => Sid === 'InlineRolePolicies');
+    const policies = statements.find(({ Sid }) => Sid === 'Policies');
+    const attach = statements.find(
+      ({ Sid }) => Sid === 'AttachPreviewExecutionPolicies',
+    );
+    expect(roles).toBeDefined();
+    expect(inline).toBeDefined();
+    expect(policies).toBeDefined();
+    expect(attach).toBeDefined();
+    if (!roles || !inline || !policies || !attach) {
+      return;
+    }
+    const previewRoles = [
+      'arn:aws:iam::580956784928:role/LocksPreviewGitHubRole',
+      'arn:aws:iam::580956784928:role/LocksPreviewDeployRole',
+      'arn:aws:iam::580956784928:role/LocksPreviewCloudFormationExecutionRole',
+    ];
+    const previewPolicies = [
+      'arn:aws:iam::580956784928:policy/LocksPreviewRuntimeBoundary',
+      'arn:aws:iam::580956784928:policy/LocksPreviewCloudFormationExecutionPolicy',
+      'arn:aws:iam::580956784928:policy/LocksPreviewIamExecutionPolicy',
+    ];
+
+    expect(toArray(roles.Action).sort()).toEqual([
+      'iam:CreateRole',
+      'iam:DeleteRole',
+      'iam:GetRole',
+      'iam:ListAttachedRolePolicies',
+      'iam:ListRolePolicies',
+      'iam:TagRole',
+      'iam:UntagRole',
+      'iam:UpdateAssumeRolePolicy',
+    ]);
+    expect(toArray(roles.Resource)).toEqual(
+      expect.arrayContaining(previewRoles),
+    );
+    expect(toArray(inline.Action).sort()).toEqual([
+      'iam:DeleteRolePolicy',
+      'iam:GetRolePolicy',
+      'iam:PutRolePolicy',
+    ]);
+    expect(toArray(inline.Resource)).toEqual(
+      expect.arrayContaining(previewRoles.slice(0, 2)),
+    );
+    expect(toArray(inline.Resource)).not.toContain(previewRoles[2]);
+    expect(toArray(policies.Action)).toEqual(
+      expect.arrayContaining([
+        'iam:CreatePolicy',
+        'iam:CreatePolicyVersion',
+        'iam:DeletePolicy',
+        'iam:DeletePolicyVersion',
+        'iam:GetPolicy',
+        'iam:GetPolicyVersion',
+        'iam:ListPolicyVersions',
+        'iam:SetDefaultPolicyVersion',
+        'iam:TagPolicy',
+        'iam:UntagPolicy',
+      ]),
+    );
+    expect(toArray(policies.Resource)).toEqual(
+      expect.arrayContaining(previewPolicies),
+    );
+    expect(attach).toMatchObject({
+      Action: ['iam:AttachRolePolicy', 'iam:DetachRolePolicy'],
+      Resource: previewRoles[2],
+      Condition: {
+        StringEquals: {
+          'iam:PolicyARN': previewPolicies.slice(1),
+        },
+      },
+    });
+
+    const roleNames = Object.values(
+      template.findResources('AWS::IAM::Role'),
+    ).map((role) => role.Properties.RoleName);
+    const policyNames = Object.values(
+      template.findResources('AWS::IAM::ManagedPolicy'),
+    ).map((policy) => policy.Properties.ManagedPolicyName);
+    for (const name of [
+      'LocksPreviewGitHubRole',
+      'LocksPreviewDeployRole',
+      'LocksPreviewCloudFormationExecutionRole',
+    ]) {
+      expect(roleNames).not.toContain(name);
+    }
+    for (const name of [
+      'LocksPreviewRuntimeBoundary',
+      'LocksPreviewCloudFormationExecutionPolicy',
+      'LocksPreviewIamExecutionPolicy',
+    ]) {
+      expect(policyNames).not.toContain(name);
+    }
+  });
 
   it('restricts GitHub trust to the locks main branch', () => {
     template.hasResourceProperties('Custom::AWSCDKOpenIdConnectProvider', {
@@ -790,6 +888,179 @@ describe('LocksGitHubOidcStack', () => {
     template.hasOutput('CodingAgentReadPolicyArn', {});
   });
 
+});
+
+describe('LocksPreviewIdentityStack', () => {
+  const app = new App();
+  const oidc = new LocksGitHubOidcStack(app, 'LocksGitHubOidcStack', {
+    env: TARGET_ENV,
+  });
+  const previewIdentity = new LocksPreviewIdentityStack(
+    app,
+    'LocksPreviewIdentityStack',
+    {
+      env: TARGET_ENV,
+      gitHubProvider: oidc.gitHubProvider,
+    },
+  );
+  previewIdentity.addStackDependency(oidc);
+  const template = Template.fromStack(previewIdentity);
+
+  it('follows the OIDC stack so the execution policy update finishes first', () => {
+    expect(
+      previewIdentity.dependencies.map((dependency) => dependency.stackName),
+    ).toContain('LocksGitHubOidcStack');
+  });
+
+  it('trusts the preview GitHub environment without granting the production table', () => {
+    template.hasResourceProperties('AWS::IAM::Role', {
+      RoleName: 'LocksPreviewGitHubRole',
+      AssumeRolePolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Condition: {
+              StringEquals: {
+                'token.actions.githubusercontent.com:sub':
+                  'repo:kenneth-huebsch@25780362/locks@1317783805:environment:preview',
+              },
+            },
+          }),
+        ]),
+      },
+    });
+    const json = JSON.stringify(template.toJSON());
+    expect(json).toContain('table/locks-preview');
+    expect(json).toContain('stack/LocksPreviewStack/*');
+    expect(json).not.toContain('table/locks"');
+    expect(json).not.toContain('table/locks/');
+  });
+
+  it('matches the production deploy role path for bootstrap, assets, and destroy', () => {
+    const statements = inlineRoleStatements(template, 'LocksPreviewDeployRole');
+    const actions = statements.flatMap(({ Action }) => toArray(Action));
+    const version = statements.find(({ Sid }) => Sid === 'ReadBootstrapVersion');
+    const assets = statements.find(({ Sid }) => Sid === 'ReadBootstrap');
+    const assume = statements.find(({ Sid }) => Sid === 'AssumePublishAndLookup');
+    const deleteStack = statements.find(({ Action }) =>
+      toArray(Action).includes('cloudformation:DeleteStack'),
+    );
+    const createChangeSet = statements.find(({ Action }) =>
+      toArray(Action).includes('cloudformation:CreateChangeSet'),
+    );
+    const passRole = statements.find(({ Action }) =>
+      toArray(Action).includes('iam:PassRole'),
+    );
+
+    expect(version).toMatchObject({
+      Action: ['ssm:GetParameter', 'ssm:GetParameters'],
+      Resource:
+        'arn:aws:ssm:us-east-1:580956784928:parameter/cdk-bootstrap/hnb659fds/version',
+    });
+    expect(assets).toBeDefined();
+    expect(assume).toBeDefined();
+    if (!assets || !assume) {
+      return;
+    }
+    expect(toArray(assets.Resource)).toEqual(
+      expect.arrayContaining([
+        'arn:aws:s3:::cdk-hnb659fds-assets-580956784928-us-east-1',
+        'arn:aws:s3:::cdk-hnb659fds-assets-580956784928-us-east-1/*',
+      ]),
+    );
+    expect(toArray(assume.Resource)).toEqual(
+      expect.arrayContaining([
+        'arn:aws:iam::580956784928:role/cdk-hnb659fds-file-publishing-role-580956784928-us-east-1',
+        'arn:aws:iam::580956784928:role/cdk-hnb659fds-image-publishing-role-580956784928-us-east-1',
+        'arn:aws:iam::580956784928:role/cdk-hnb659fds-lookup-role-580956784928-us-east-1',
+      ]),
+    );
+    expect(deleteStack?.Condition).toBeUndefined();
+    expect(createChangeSet).toMatchObject({
+      Condition: {
+        StringEquals: {
+          'cloudformation:RoleArn':
+            'arn:aws:iam::580956784928:role/LocksPreviewCloudFormationExecutionRole',
+        },
+      },
+    });
+    expect(passRole).toMatchObject({
+      Resource:
+        'arn:aws:iam::580956784928:role/LocksPreviewCloudFormationExecutionRole',
+      Condition: {
+        StringEquals: {
+          'iam:PassedToService': 'cloudformation.amazonaws.com',
+        },
+      },
+    });
+    expect(actions).toEqual(
+      expect.arrayContaining([
+        'sts:GetCallerIdentity',
+        'cloudformation:ExecuteChangeSet',
+        'cloudformation:UpdateStack',
+      ]),
+    );
+
+    const execution = managedPolicyStatements(template);
+    expect(
+      execution.LocksPreviewCloudFormationExecutionPolicy.flatMap(({ Action }) =>
+        toArray(Action),
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        'lambda:InvokeFunction',
+        'cloudfront:ListTagsForResource',
+        's3:GetObject',
+        'apigateway:POST',
+        'cognito-idp:CreateUserPool',
+        'cognito-idp:CreateUserPoolDomain',
+        'dynamodb:CreateTable',
+        'logs:CreateLogGroup',
+      ]),
+    );
+    expect(
+      execution.LocksPreviewIamExecutionPolicy.flatMap(({ Action }) =>
+        toArray(Action),
+      ),
+    ).toContain('iam:ListRolePolicies');
+    expect(
+      execution.LocksPreviewRuntimeBoundary.flatMap(({ Action }) =>
+        toArray(Action),
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        's3:ListBucketVersions',
+        's3:DeleteObjectVersion',
+        'dynamodb:DeleteItem',
+        'dynamodb:PutItem',
+      ]),
+    );
+
+    const github = inlineRoleStatements(template, 'LocksPreviewGitHubRole');
+    expect(github.flatMap(({ Action }) => toArray(Action))).toEqual(
+      expect.arrayContaining([
+        'sts:AssumeRole',
+        'dynamodb:PutItem',
+        'cognito-idp:AdminCreateUser',
+        'cognito-idp:UpdateUserPoolClient',
+        's3:PutObject',
+        'cloudfront:CreateInvalidation',
+      ]),
+    );
+  });
+
+  it('keeps the preview policies within the IAM size limit', () => {
+    const policies = managedPolicyStatements(template);
+    expect(Object.keys(policies).sort()).toEqual([
+      'LocksPreviewCloudFormationExecutionPolicy',
+      'LocksPreviewIamExecutionPolicy',
+      'LocksPreviewRuntimeBoundary',
+    ]);
+    for (const statements of Object.values(policies)) {
+      expect(
+        JSON.stringify({ Version: '2012-10-17', Statement: statements }).length,
+      ).toBeLessThanOrEqual(5_500);
+    }
+  });
 });
 
 interface PolicyStatementDocument {

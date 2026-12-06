@@ -71,16 +71,114 @@ export interface PlayerWeekStandings {
 
 export interface PlayerStandings {
   playerId: string;
+  /** Set for preview roster players who are not in the built-in league list. */
+  displayName?: string;
   season: WinLossTie;
   weeks: PlayerWeekStandings[];
   /** Survivor challenge status for this season; null if not configured. */
   survivorStatus: SurvivorPlayerStatus | null;
 }
 
+export type PlayoffPoolStatus = 'pending' | 'open' | 'complete';
+
+export type PlayoffRound =
+  | 'wild_card'
+  | 'divisional'
+  | 'conference'
+  | 'super_bowl';
+
+export type PlayoffPickResult = 'pending' | 'win' | 'loss' | 'miss';
+
+/** Regular-season co-leaders when more than one player shares the best record. */
+export interface SeasonWinner {
+  playerId: string;
+  record: WinLossTie;
+}
+
+export interface PlayoffLeader {
+  playerId: string;
+  points: number;
+}
+
 export interface StandingsResponse {
   season: number;
   currentWeek: number;
   players: PlayerStandings[];
+  /** True once every Week 18 game is final. */
+  regularSeasonComplete: boolean;
+  seasonWinners: SeasonWinner[];
+  playoffStatus: PlayoffPoolStatus;
+  /** Set when the playoff pool is complete. Ties are included; no tiebreaker. */
+  playoffLeaders: PlayoffLeader[];
+}
+
+export interface PlayoffGame {
+  id: string;
+  round: PlayoffRound;
+  awayTeam: string;
+  homeTeam: string;
+  awayAbbr: string;
+  homeAbbr: string;
+  commenceTime: string;
+  awayScore: number | null;
+  homeScore: number | null;
+  status: 'scheduled' | 'in_progress' | 'final';
+}
+
+export interface PlayoffPick {
+  playerId: string;
+  gameId: string;
+  /** Empty when the pick was an automatic miss. */
+  pickedTeam: string;
+  confidence: number;
+  submittedAt: string;
+  updatedAt: string;
+  result: PlayoffPickResult;
+  points: number;
+  burned: boolean;
+}
+
+export interface PlayoffStanding {
+  playerId: string;
+  displayName?: string;
+  points: number;
+  /**
+   * Unused confidence values. Populated only for the player who requested
+   * the board. Other players get an empty list so their hidden picks
+   * cannot be inferred.
+   */
+  remainingValues: number[];
+}
+
+/** Another player has a pick on a game that has not kicked off. No value. */
+export interface PlayoffOpponentPick {
+  playerId: string;
+  gameId: string;
+}
+
+export interface PlayoffResponse {
+  season: number;
+  status: PlayoffPoolStatus;
+  /** Server time used for kickoff locks. Preview may substitute the test clock. */
+  now: string;
+  games: PlayoffGame[];
+  /**
+   * The viewer's picks, plus every player's pick on games that have
+   * already kicked off. Pre-kickoff picks by other players are omitted.
+   */
+  picks: PlayoffPick[];
+  opponentsPicked: PlayoffOpponentPick[];
+  standings: PlayoffStanding[];
+}
+
+export interface SubmitPlayoffPickRequest {
+  gameId: string;
+  pickedTeam: string;
+  confidence: number;
+}
+
+export interface SubmitPlayoffPickResponse {
+  pick: PlayoffPick;
 }
 
 export interface IncompletePicksPlayer {
@@ -202,6 +300,11 @@ export const ErrorCodes = {
   TEAM_ON_BYE: 'TEAM_ON_BYE',
   CHALLENGE_COMPLETE: 'CHALLENGE_COMPLETE',
   SURVIVOR_NOT_CONFIGURED: 'SURVIVOR_NOT_CONFIGURED',
+  PLAYOFFS_NOT_OPEN: 'PLAYOFFS_NOT_OPEN',
+  CONFIDENCE_TAKEN: 'CONFIDENCE_TAKEN',
+  INVALID_CONFIDENCE: 'INVALID_CONFIDENCE',
+  INVALID_TEAM: 'INVALID_TEAM',
+  INVALID_REQUEST: 'INVALID_REQUEST',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
 } as const;
 

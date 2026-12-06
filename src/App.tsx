@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   CurrentWeekResponse,
+  PlayoffResponse,
   StandingsResponse,
+  SubmitPlayoffPickRequest,
   WeekSummary,
 } from '../shared/types';
 import { OverallRecord } from './components/OverallRecord';
 import { NotificationPrompt } from './components/NotificationPrompt';
+import { PlayoffView } from './components/PlayoffView';
+import { PreviewClock } from './components/PreviewClock';
 import { PicksBoard } from './components/PicksBoard';
 import { WeekView } from './components/WeekView';
+import { submitPlayoffPick } from './api';
 import { recordsForWeek } from './lib/records';
 
 export interface AppAuth {
@@ -24,6 +29,8 @@ export interface AppAuth {
 }
 
 interface AppProps {
+  stage?: 'preview';
+  buildSha?: string;
   auth: AppAuth;
   listWeeks: (accessToken: string) => Promise<WeekSummary[]>;
   loadWeek: (
@@ -33,6 +40,7 @@ interface AppProps {
     userSub?: string,
   ) => Promise<CurrentWeekResponse>;
   loadStandings: (accessToken: string) => Promise<StandingsResponse>;
+  loadPlayoffs?: (accessToken: string) => Promise<PlayoffResponse>;
   loadPushVapidKey: (accessToken: string) => Promise<string>;
   savePushSubscription: (
     accessToken: string,
@@ -45,7 +53,21 @@ interface AppProps {
 }
 
 const REFRESH_INTERVAL_MS = 30_000;
-type AppView = 'week' | 'overall';
+type AppView = 'week' | 'overall' | 'playoffs';
+
+const PENDING_PLAYOFFS: PlayoffResponse = {
+  season: 0,
+  status: 'pending',
+  now: '2026-01-09T18:00:00.000Z',
+  games: [],
+  picks: [],
+  opponentsPicked: [],
+  standings: [],
+};
+
+async function defaultLoadPlayoffs(): Promise<PlayoffResponse> {
+  return PENDING_PLAYOFFS;
+}
 
 function weekKey(season: number, week: number): string {
   return `${season}-${week}`;
@@ -72,10 +94,13 @@ function weekDataMatchesSelection(
 }
 
 export function App({
+  stage,
+  buildSha,
   auth,
   listWeeks,
   loadWeek,
   loadStandings,
+  loadPlayoffs = defaultLoadPlayoffs,
   loadPushVapidKey,
   savePushSubscription,
 }: AppProps) {
@@ -83,6 +108,7 @@ export function App({
   const [selectedWeek, setSelectedWeek] = useState<WeekSummary>();
   const [weekData, setWeekData] = useState<CurrentWeekResponse>();
   const [standings, setStandings] = useState<StandingsResponse>();
+  const [playoff, setPlayoff] = useState<PlayoffResponse>();
   const [view, setView] = useState<AppView>('week');
   const [loadError, setLoadError] = useState<string>();
   const refreshRenewAttempted = useRef(false);
@@ -225,8 +251,70 @@ export function App({
     view,
   ]);
 
+  const refreshPlayoffs = useCallback(async (): Promise<void> => {
+    if (!auth.accessToken || view !== 'playoffs') {
+      return;
+    }
+
+    try {
+      const response = await loadPlayoffs(auth.accessToken);
+      setPlayoff(response);
+      setLoadError(undefined);
+    } catch (error: unknown) {
+      setPlayoff(undefined);
+      setLoadError(
+        error instanceof Error ? error.message : 'Unable to load playoffs',
+      );
+    }
+  }, [auth.accessToken, loadPlayoffs, view]);
+
+  useEffect(() => {
+    if (!auth.isAuthenticated || !auth.accessToken || view !== 'playoffs') {
+      return;
+    }
+
+    let active = true;
+    void loadPlayoffs(auth.accessToken)
+      .then((response) => {
+        if (active) {
+          setPlayoff(response);
+          setLoadError(undefined);
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setPlayoff(undefined);
+          setLoadError(
+            error instanceof Error ? error.message : 'Unable to load playoffs',
+          );
+        }
+      });
+
+    function handleFocus() {
+      void refreshPlayoffs();
+    }
+
+    window.addEventListener('focus', handleFocus);
+    const intervalId = window.setInterval(() => {
+      void refreshPlayoffs();
+    }, REFRESH_INTERVAL_MS);
+
+    return () => {
+      active = false;
+      window.removeEventListener('focus', handleFocus);
+      window.clearInterval(intervalId);
+    };
+  }, [
+    auth.accessToken,
+    auth.isAuthenticated,
+    loadPlayoffs,
+    refreshPlayoffs,
+    view,
+  ]);
+
   const showingCurrentWeek = selectedWeek?.isCurrent ?? false;
-  const needsStandings = view === 'overall' || !showingCurrentWeek;
+  const needsStandings =
+    view === 'overall' || view === 'playoffs' || !showingCurrentWeek;
   useEffect(() => {
     if (
       !auth.isAuthenticated ||
@@ -331,6 +419,21 @@ export function App({
     setLoadError(undefined);
   }
 
+  function handlePlayoffsNavClick(): void {
+    setView('playoffs');
+    setLoadError(undefined);
+  }
+
+  async function handlePlayoffSubmit(
+    input: SubmitPlayoffPickRequest,
+  ): Promise<void> {
+    if (!auth.accessToken) {
+      return;
+    }
+    await submitPlayoffPick(auth.accessToken, input);
+    await refreshPlayoffs();
+  }
+
   function handleWeekSelectChange(value: string): void {
     const [season, week] = value.split('-').map(Number);
     const summary = weekSummaries.find(
@@ -370,6 +473,13 @@ export function App({
               Weeks
             </button>
             <button
+              className={navLinkClass(view === 'playoffs')}
+              onClick={handlePlayoffsNavClick}
+              type="button"
+            >
+              Playoffs
+            </button>
+            <button
               className={navLinkClass(view === 'overall')}
               onClick={handleStandingsNavClick}
               type="button"
@@ -394,6 +504,27 @@ export function App({
           </p>
         ) : null}
 
+        {stage === 'preview' && auth.accessToken ? (
+          <PreviewClock
+            accessToken={auth.accessToken}
+            buildSha={buildSha}
+            onChanged={async () => {
+              setView('playoffs');
+              setLoadError(undefined);
+              try {
+                setPlayoff(await loadPlayoffs(auth.accessToken!));
+              } catch (error: unknown) {
+                setPlayoff(undefined);
+                setLoadError(
+                  error instanceof Error
+                    ? error.message
+                    : 'Unable to load playoffs',
+                );
+              }
+            }}
+          />
+        ) : null}
+
         {auth.accessToken ? (
           <div className="mb-6">
             <NotificationPrompt
@@ -404,7 +535,21 @@ export function App({
           </div>
         ) : null}
 
-        {view === 'overall' ? (
+        {view === 'playoffs' ? (
+          playoff ? (
+            <PlayoffView
+              onSubmit={handlePlayoffSubmit}
+              playoff={playoff}
+              preview={stage === 'preview'}
+              seasonWinners={
+                standings?.regularSeasonComplete ? standings.seasonWinners : []
+              }
+              userSub={auth.userSub ?? ''}
+            />
+          ) : (
+            <p className="text-slate-600">Loading playoffs…</p>
+          )
+        ) : view === 'overall' ? (
           standings ? (
             <OverallRecord standings={standings} />
           ) : (
