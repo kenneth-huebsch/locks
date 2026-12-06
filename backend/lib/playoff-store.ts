@@ -24,7 +24,10 @@ import {
   PLAYOFF_META_SORT_KEY,
   playerPartitionKey,
 } from '../../shared/dynamo.js';
-import { planMissedBurns } from '../../shared/playoffs.js';
+import {
+  isPlayoffResultAvailable,
+  planMissedBurns,
+} from '../../shared/playoffs.js';
 import {
   ErrorCodes,
   type ErrorCode,
@@ -247,6 +250,136 @@ export async function upsertPlayoffGame(
       throw error;
     }
     return false;
+  }
+}
+
+/**
+ * Drop finals and missed-kickoff burns that the clock has not reached.
+ * A final is kept only after kickoff plus the expected game length.
+ * A burn is kept only after kickoff. Graded picks on a game that is no
+ * longer final return to pending. Uses UpdateItem so the preview runtime
+ * boundary does not need DeleteItem.
+ */
+export async function rewindPlayoffToClock(input: {
+  dynamoClient: PlayoffDocumentClient;
+  tableName: string;
+  season: number;
+  now: Date;
+}): Promise<void> {
+  const pool = await loadPlayoffPool(
+    input.dynamoClient,
+    input.tableName,
+    input.season,
+  );
+  const nowIso = input.now.toISOString();
+  const nowMs = input.now.getTime();
+  let anyNotFinal = false;
+
+  for (const game of pool.games) {
+    const ready = isPlayoffResultAvailable(game.commenceTime, input.now);
+    if (!ready) {
+      anyNotFinal = true;
+    }
+    if (
+      !ready &&
+      (game.status !== 'scheduled' ||
+        game.awayScore !== null ||
+        game.homeScore !== null)
+    ) {
+      await input.dynamoClient.send(
+        new UpdateCommand({
+          TableName: input.tableName,
+          Key: {
+            PK: playoffPartitionKey(input.season),
+            SK: gameSortKey(game.id),
+          },
+          UpdateExpression:
+            'SET #status = :scheduled, awayScore = :none, homeScore = :none',
+          ExpressionAttributeNames: { '#status': 'status' },
+          ExpressionAttributeValues: {
+            ':scheduled': 'scheduled',
+            ':none': null,
+          },
+        }),
+      );
+    }
+    if (ready && game.status !== 'final') {
+      anyNotFinal = true;
+    }
+  }
+
+  for (const pick of pool.picks) {
+    const game = pool.games.find((item) => item.id === pick.gameId);
+    if (!game) {
+      continue;
+    }
+    const kickoff = Date.parse(game.commenceTime);
+    const beforeKickoff = Number.isFinite(kickoff) && kickoff > nowMs;
+    const ready = isPlayoffResultAvailable(game.commenceTime, input.now);
+    if (beforeKickoff && (pick.burned || pick.result !== 'pending')) {
+      await input.dynamoClient.send(
+        new UpdateCommand({
+          TableName: input.tableName,
+          Key: {
+            PK: playerPartitionKey(pick.playerId),
+            SK: playoffPickSortKey(input.season, pick.gameId),
+          },
+          UpdateExpression:
+            'SET burned = :notBurned, #result = :pending, points = :zero, updatedAt = :now',
+          ExpressionAttributeNames: { '#result': 'result' },
+          ExpressionAttributeValues: {
+            ':notBurned': false,
+            ':pending': 'pending',
+            ':zero': 0,
+            ':now': nowIso,
+          },
+        }),
+      );
+    } else if (!beforeKickoff && !ready && !pick.burned && pick.result !== 'pending') {
+      await input.dynamoClient.send(
+        new UpdateCommand({
+          TableName: input.tableName,
+          Key: {
+            PK: playerPartitionKey(pick.playerId),
+            SK: playoffPickSortKey(input.season, pick.gameId),
+          },
+          UpdateExpression:
+            'SET #result = :pending, points = :zero, updatedAt = :now',
+          ExpressionAttributeNames: { '#result': 'result' },
+          ExpressionAttributeValues: {
+            ':pending': 'pending',
+            ':zero': 0,
+            ':now': nowIso,
+          },
+        }),
+      );
+    }
+  }
+
+  if (pool.status === 'complete' && (anyNotFinal || pool.games.length === 0)) {
+    try {
+      await input.dynamoClient.send(
+        new UpdateCommand({
+          TableName: input.tableName,
+          Key: {
+            PK: playoffPartitionKey(input.season),
+            SK: PLAYOFF_META_SORT_KEY,
+          },
+          UpdateExpression: 'SET #status = :reopen, updatedAt = :now',
+          ConditionExpression: '#status = :complete',
+          ExpressionAttributeNames: { '#status': 'status' },
+          ExpressionAttributeValues: {
+            ':reopen': 'open',
+            ':complete': 'complete',
+            ':now': nowIso,
+          },
+        }),
+      );
+    } catch (error) {
+      if (!isConditionalFailure(error)) {
+        throw error;
+      }
+    }
   }
 }
 

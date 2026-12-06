@@ -8,6 +8,10 @@ import {
 } from '../lib/preview-clock.js';
 import { createEspnScoreboardClient } from '../lib/espn-scoreboard-client.js';
 import { syncPlayoffPool } from '../lib/playoff-sync.js';
+import {
+  resolvePlayoffSeason,
+  rewindPlayoffToClock,
+} from '../lib/playoff-store.js';
 import { LEAGUE_ROSTER } from '../../shared/roster.js';
 import { loadPreviewRoster } from '../lib/preview-roster.js';
 import { createGradeGamesHandler } from './grade-games.js';
@@ -111,8 +115,19 @@ export function createPreviewAdminHandler(dependencies: {
           }),
         );
       }
+      const instant = typeof now === 'string' ? new Date(now) : new Date();
+      const season = await resolvePlayoffSeason(
+        dependencies.dynamoClient as never,
+        dependencies.tableName,
+      );
+      await rewindPlayoffToClock({
+        dynamoClient: dependencies.dynamoClient as never,
+        tableName: dependencies.tableName,
+        season,
+        now: instant,
+      });
       return json(200, {
-        now: typeof now === 'string' ? new Date(now).toISOString() : null,
+        now: typeof now === 'string' ? instant.toISOString() : null,
       });
     }
     if (route === 'POST /api/preview/grade') {

@@ -140,6 +140,96 @@ describe('syncPlayoffPool', () => {
     ).toBe(true);
   });
 
+  it('does not copy a final until the game should be over', async () => {
+    const { send, items } = memoryDynamo();
+    const kickoff = '2026-01-11T18:00:00.000Z';
+    const during = new Date('2026-01-11T20:00:00.000Z');
+    const result = await syncPlayoffPool({
+      dynamoClient: { send } as never,
+      tableName: 'locks',
+      season: 2025,
+      week: 18,
+      weekGames: [{ status: 'final' }],
+      now: during,
+      playerIds: ['kenny'],
+      loadEvents: async () => [event({ commenceTime: kickoff, id: 'wc-live' })],
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+
+    expect(result.status).toBe('open');
+    expect(items.get('PLAYOFF#2025|GAME#wc-live')).toMatchObject({
+      status: 'scheduled',
+      awayScore: null,
+      homeScore: null,
+    });
+  });
+
+  it('clears a stored final and burn when the clock moves before kickoff', async () => {
+    const { send, items } = memoryDynamo();
+    items.set('PLAYOFF#2025|META', {
+      PK: 'PLAYOFF#2025',
+      SK: 'META',
+      status: 'complete',
+      season: 2025,
+    });
+    items.set('PLAYOFF#2025|GAME#wc-1', {
+      PK: 'PLAYOFF#2025',
+      SK: 'GAME#wc-1',
+      id: 'wc-1',
+      round: 'wild_card',
+      awayTeam: 'Buffalo Bills',
+      homeTeam: 'Jacksonville Jaguars',
+      awayAbbr: 'BUF',
+      homeAbbr: 'JAX',
+      commenceTime: '2026-01-11T18:00:00.000Z',
+      awayScore: 27,
+      homeScore: 24,
+      status: 'final',
+    });
+    items.set('PLAYER#kenny|PLAYOFFPICK#2025#GAME#wc-1', {
+      PK: 'PLAYER#kenny',
+      SK: 'PLAYOFFPICK#2025#GAME#wc-1',
+      GSI1PK: 'PLAYOFF#2025',
+      GSI1SK: 'PICK#kenny#GAME#wc-1',
+      playerId: 'kenny',
+      gameId: 'wc-1',
+      pickedTeam: '',
+      confidence: 1,
+      submittedAt: '2026-01-12T00:00:00.000Z',
+      updatedAt: '2026-01-12T00:00:00.000Z',
+      result: 'miss',
+      points: 0,
+      burned: true,
+    });
+
+    const result = await syncPlayoffPool({
+      dynamoClient: { send } as never,
+      tableName: 'locks',
+      season: 2025,
+      week: 18,
+      weekGames: [{ status: 'final' }],
+      now: new Date('2026-01-09T18:00:00.000Z'),
+      playerIds: ['kenny'],
+      loadEvents: async () => [
+        event({ id: 'wc-1', commenceTime: '2026-01-11T18:00:00.000Z' }),
+      ],
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+
+    expect(result.status).toBe('open');
+    expect(items.get('PLAYOFF#2025|META')).toMatchObject({ status: 'open' });
+    expect(items.get('PLAYOFF#2025|GAME#wc-1')).toMatchObject({
+      status: 'scheduled',
+      awayScore: null,
+      homeScore: null,
+    });
+    expect(items.get('PLAYER#kenny|PLAYOFFPICK#2025#GAME#wc-1')).toMatchObject({
+      burned: false,
+      result: 'pending',
+      points: 0,
+    });
+  });
+
   it('marks the pool complete when all 13 games are final', async () => {
     const { send, items } = memoryDynamo();
     const result = await syncPlayoffPool({
@@ -284,6 +374,23 @@ function memoryDynamo() {
         current.awayScore = values[':awayScore'];
         current.homeScore = values[':homeScore'];
       }
+      const expression = command.input.UpdateExpression ?? '';
+      if (expression.includes(':scheduled')) {
+        current.status = 'scheduled';
+        current.awayScore = null;
+        current.homeScore = null;
+      }
+      if (expression.includes(':notBurned')) {
+        current.burned = false;
+        current.result = 'pending';
+        current.points = 0;
+      } else if (expression.includes('#result = :pending')) {
+        current.result = 'pending';
+        current.points = 0;
+      }
+      if (expression.includes(':reopen')) {
+        current.status = 'open';
+      }
       return {};
     }
     if (command instanceof QueryCommand) {
@@ -293,6 +400,15 @@ function memoryDynamo() {
           Items: [...items.values()].filter(
             (item) =>
               item.PK === values[':pk'] && String(item.SK).startsWith('GAME#'),
+          ),
+        };
+      }
+      if (values[':pick'] === 'PICK#') {
+        return {
+          Items: [...items.values()].filter(
+            (item) =>
+              item.GSI1PK === values[':pk'] &&
+              String(item.GSI1SK).startsWith('PICK#'),
           ),
         };
       }

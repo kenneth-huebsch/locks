@@ -1,6 +1,7 @@
 import {
   PLAYOFF_GAME_COUNT,
   gradePlayoffPick,
+  isPlayoffResultAvailable,
   playoffGamesFromEvents,
   type PostseasonEventInput,
 } from '../../shared/playoffs.js';
@@ -14,6 +15,7 @@ import {
   loadPlayoffStatus,
   openPlayoffPool,
   persistMissedBurns,
+  rewindPlayoffToClock,
   PlayoffWriteConflict,
   upsertPlayoffGame,
   type PlayoffDocumentClient,
@@ -52,7 +54,23 @@ export async function syncPlayoffPool(
     return skipped;
   }
 
-  const status = await loadPlayoffStatus(
+  let status = await loadPlayoffStatus(
+    input.dynamoClient,
+    input.tableName,
+    input.season,
+  );
+  const seasonOver = isRegularSeasonComplete(input.week, input.weekGames);
+  if (!seasonOver && status !== 'open' && status !== 'complete') {
+    return skipped;
+  }
+
+  await rewindPlayoffToClock({
+    dynamoClient: input.dynamoClient,
+    tableName: input.tableName,
+    season: input.season,
+    now: input.now,
+  });
+  status = await loadPlayoffStatus(
     input.dynamoClient,
     input.tableName,
     input.season,
@@ -61,26 +79,19 @@ export async function syncPlayoffPool(
     return { ...skipped, status: 'complete' };
   }
 
-  const seasonOver = isRegularSeasonComplete(input.week, input.weekGames);
-  if (!seasonOver && status !== 'open') {
-    return skipped;
-  }
-
   const nowIso = input.now.toISOString();
   const events = await input.loadEvents();
   const games = playoffGamesFromEvents(events);
   let gamesUpserted = 0;
   for (const game of games) {
-    const kickoff = Date.parse(game.commenceTime);
-    const notYet =
-      Number.isFinite(kickoff) && kickoff > input.now.getTime()
-        ? {
-            ...game,
-            status: 'scheduled' as const,
-            awayScore: null,
-            homeScore: null,
-          }
-        : game;
+    const notYet = isPlayoffResultAvailable(game.commenceTime, input.now)
+      ? game
+      : {
+          ...game,
+          status: 'scheduled' as const,
+          awayScore: null,
+          homeScore: null,
+        };
     const wrote = await upsertPlayoffGame(
       input.dynamoClient,
       input.tableName,

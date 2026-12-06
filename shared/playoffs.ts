@@ -157,6 +157,21 @@ function compareGames(
   return 0;
 }
 
+/** A televised NFL game is treated as over four hours after kickoff. */
+export const PLAYOFF_EXPECTED_DURATION_MS = 4 * 60 * 60 * 1000;
+
+/** ESPN may already know the score. Preview grading waits until this time. */
+export function isPlayoffResultAvailable(
+  commenceTime: string,
+  now: Date,
+): boolean {
+  const kickoff = Date.parse(commenceTime);
+  if (!Number.isFinite(kickoff)) {
+    return false;
+  }
+  return kickoff + PLAYOFF_EXPECTED_DURATION_MS <= now.getTime();
+}
+
 export function isPlayoffGameLocked(
   game: Pick<PlayoffGame, 'commenceTime' | 'status'>,
   now: Date,

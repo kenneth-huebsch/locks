@@ -5,6 +5,8 @@ import {
   confidenceTaken,
   gradePlayoffPick,
   isPlayoffGameLocked,
+  isPlayoffResultAvailable,
+  PLAYOFF_EXPECTED_DURATION_MS,
   planMissedBurns,
   playoffBoardForViewer,
   playoffGamesFromEvents,
@@ -190,6 +192,17 @@ describe('edit-until-kickoff locking', () => {
         now: new Date('2027-01-16T21:00:00.000Z'),
       }),
     ).toBe('GAME_STARTED');
+  });
+
+  it('waits four hours after kickoff before a final can be applied', () => {
+    const kickoff = '2026-01-11T18:00:00.000Z';
+    const start = Date.parse(kickoff);
+    expect(
+      isPlayoffResultAvailable(kickoff, new Date(start + PLAYOFF_EXPECTED_DURATION_MS - 1)),
+    ).toBe(false);
+    expect(
+      isPlayoffResultAvailable(kickoff, new Date(start + PLAYOFF_EXPECTED_DURATION_MS)),
+    ).toBe(true);
   });
 
   it('keeps a finished game editable until the clock reaches its kickoff', () => {
