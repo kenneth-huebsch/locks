@@ -1,5 +1,6 @@
 import {
   CfnOutput,
+  CfnResource,
   DefaultStackSynthesizer,
   Duration,
   PermissionsBoundary,
@@ -55,7 +56,8 @@ import {
   ServicePrincipal,
 } from 'aws-cdk-lib/aws-iam';
 import { Architecture, Runtime } from 'aws-cdk-lib/aws-lambda';
-import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs';
+import { NodejsFunction, type NodejsFunctionProps } from 'aws-cdk-lib/aws-lambda-nodejs';
+import { LogGroup, RetentionDays } from 'aws-cdk-lib/aws-logs';
 import {
   BlockPublicAccess,
   Bucket,
@@ -139,9 +141,27 @@ export class LocksAppStack extends Stack {
       TABLE_NAME: table.tableName,
       ...(preview ? { LOCKS_STAGE: 'preview' } : {}),
     });
+    const previewFunctionLogs = (
+      id: string,
+    ): Pick<NodejsFunctionProps, 'logGroup'> => {
+      if (!preview) {
+        return {};
+      }
+      return {
+        logGroup: new LogGroup(this, `${id}LogGroup`, {
+          logGroupName: `/aws/lambda/LocksPreviewStack-${id}`,
+          retention: RetentionDays.TWO_WEEKS,
+          removalPolicy: RemovalPolicy.DESTROY,
+        }),
+      };
+    };
+    const newAppFunction = (id: string, props: NodejsFunctionProps) =>
+      new NodejsFunction(this, id, {
+        ...props,
+        ...previewFunctionLogs(id),
+      });
 
-    const currentWeekFunction = new NodejsFunction(
-      this,
+    const currentWeekFunction = newAppFunction(
       'CurrentWeekFunction',
       {
         entry: 'backend/functions/current-week.ts',
@@ -160,7 +180,7 @@ export class LocksAppStack extends Stack {
     // grantReadData includes base-table and GSI reads (GSI1 picks query).
     table.grantReadData(currentWeekFunction);
 
-    const standingsFunction = new NodejsFunction(this, 'StandingsFunction', {
+    const standingsFunction = newAppFunction('StandingsFunction', {
       entry: 'backend/functions/standings.ts',
       handler: 'handler',
       runtime: Runtime.NODEJS_22_X,
@@ -175,7 +195,7 @@ export class LocksAppStack extends Stack {
     });
     table.grantReadData(standingsFunction);
 
-    const playoffsFunction = new NodejsFunction(this, 'PlayoffsFunction', {
+    const playoffsFunction = newAppFunction('PlayoffsFunction', {
       entry: 'backend/functions/playoffs.ts',
       handler: 'handler',
       runtime: Runtime.NODEJS_22_X,
@@ -220,8 +240,7 @@ export class LocksAppStack extends Stack {
       );
     }
 
-    const incompletePicksFunction = new NodejsFunction(
-      this,
+    const incompletePicksFunction = newAppFunction(
       'IncompletePicksFunction',
       {
         entry: 'backend/functions/incomplete-picks.ts',
@@ -478,7 +497,7 @@ function handler(event) {
       }),
     );
 
-    const submitPickFunction = new NodejsFunction(this, 'SubmitPickFunction', {
+    const submitPickFunction = newAppFunction('SubmitPickFunction', {
       entry: 'backend/functions/submit-pick.ts',
       handler: 'handler',
       runtime: Runtime.NODEJS_22_X,
@@ -529,8 +548,7 @@ function handler(event) {
         resources: [table.tableArn, `${table.tableArn}/index/*`],
       }),
     );
-    const submitPlayoffPickFunction = new NodejsFunction(
-      this,
+    const submitPlayoffPickFunction = newAppFunction(
       'SubmitPlayoffPickFunction',
       {
         entry: 'backend/functions/submit-playoff-pick.ts',
@@ -583,8 +601,7 @@ function handler(event) {
       }),
     );
 
-    const submitSurvivorPickFunction = new NodejsFunction(
-      this,
+    const submitSurvivorPickFunction = newAppFunction(
       'SubmitSurvivorPickFunction',
       {
         entry: 'backend/functions/submit-survivor-pick.ts',
@@ -612,8 +629,7 @@ function handler(event) {
       authorizer,
     });
 
-    const pushSubscriptionFunction = new NodejsFunction(
-      this,
+    const pushSubscriptionFunction = newAppFunction(
       'PushSubscriptionFunction',
       {
         entry: 'backend/functions/push-subscription.ts',
@@ -631,7 +647,7 @@ function handler(event) {
     );
     table.grantReadWriteData(pushSubscriptionFunction);
 
-    const notifyPickFunction = new NodejsFunction(this, 'NotifyPickFunction', {
+    const notifyPickFunction = newAppFunction('NotifyPickFunction', {
       entry: 'backend/functions/notify-pick.ts',
       handler: 'handler',
       runtime: Runtime.NODEJS_22_X,
@@ -651,8 +667,7 @@ function handler(event) {
       notifyPickFunction.functionName,
     );
 
-    const notifySurvivorPickFunction = new NodejsFunction(
-      this,
+    const notifySurvivorPickFunction = newAppFunction(
       'NotifySurvivorPickFunction',
       {
         entry: 'backend/functions/notify-survivor-pick.ts',
@@ -699,8 +714,7 @@ function handler(event) {
       }),
     );
 
-    const remindIncompleteFunction = new NodejsFunction(
-      this,
+    const remindIncompleteFunction = newAppFunction(
       'RemindIncompleteFunction',
       {
         entry: 'backend/functions/remind-incomplete.ts',
@@ -771,7 +785,7 @@ function handler(event) {
       }),
     );
 
-    const syncOddsFunction = new NodejsFunction(this, 'SyncOddsFunction', {
+    const syncOddsFunction = newAppFunction('SyncOddsFunction', {
       entry: 'backend/functions/sync-odds.ts',
       handler: 'handler',
       runtime: Runtime.NODEJS_22_X,
@@ -817,7 +831,7 @@ function handler(event) {
       }),
     );
 
-    const gradeGamesFunction = new NodejsFunction(this, 'GradeGamesFunction', {
+    const gradeGamesFunction = newAppFunction('GradeGamesFunction', {
       entry: 'backend/functions/grade-games.ts',
       handler: 'handler',
       runtime: Runtime.NODEJS_22_X,
@@ -836,7 +850,7 @@ function handler(event) {
     });
 
     if (preview) {
-      const previewAdminFunction = new NodejsFunction(this, 'PreviewAdminFunction', {
+      const previewAdminFunction = newAppFunction('PreviewAdminFunction', {
         entry: 'backend/functions/preview-admin.ts',
         handler: 'handler',
         runtime: Runtime.NODEJS_22_X,
@@ -1024,6 +1038,26 @@ function handler(event) {
       },
     });
 
+    }
+
+    if (preview) {
+      const providers = this.node.findAll().filter(
+        (node): node is CfnResource =>
+          CfnResource.isCfnResource(node) &&
+          node.cfnResourceType === 'AWS::Lambda::Function' &&
+          node.node.path.includes('CustomResourceProvider'),
+      );
+      providers.forEach((fn, index) => {
+        const id = providers.length === 1 ? 'S3AutoDelete' : `CustomProvider${index}`;
+        const group = new LogGroup(this, `${id}LogGroup`, {
+          logGroupName: `/aws/lambda/LocksPreviewStack-${id}`,
+          retention: RetentionDays.TWO_WEEKS,
+          removalPolicy: RemovalPolicy.DESTROY,
+        });
+        fn.addPropertyOverride('LoggingConfig', {
+          LogGroup: group.logGroupName,
+        });
+      });
     }
 
     output(this, 'ApiEndpoint', httpApi.apiEndpoint, preview);
